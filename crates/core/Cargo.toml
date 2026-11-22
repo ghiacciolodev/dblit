@@ -13,15 +13,21 @@ specta = ["dep:specta"]
 
 [dependencies]
 directories.workspace = true
+duckdb.workspace = true
 figment.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 specta = { workspace = true, optional = true }
+sqlparser.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
+tempfile.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

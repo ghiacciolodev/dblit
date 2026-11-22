@@ -22,6 +22,7 @@
     "@angular/platform-browser": "^21.2.0",
     "@angular/router": "^21.2.0",
     "@tauri-apps/api": "2.12.5",
+    "elkjs": "0.12.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

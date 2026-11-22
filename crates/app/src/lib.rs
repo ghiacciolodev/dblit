@@ -3,16 +3,29 @@
 mod commands;
 mod logging;
 
+use std::sync::Arc;
+
 use dblit_core::config::{self, LoadedConfig};
+use dblit_core::connect::FileDatabase;
 use dblit_core::paths::{AppPaths, PathsError};
+use dblit_core::schema::Schema;
 use tauri_specta::collect_commands;
+use tokio::sync::RwLock;
 
-pub use commands::{AppInfo, ConfigSnapshot};
+pub use commands::{AppInfo, CommandError, ConfigSnapshot, OpenedDatabase};
 
-/// State shared by every command. Read-only for now, so no lock is needed.
+/// State shared by every command.
 pub struct AppState {
     pub paths: AppPaths,
     pub config: LoadedConfig,
+    /// The open database, if any. Replacing it drops the previous connections.
+    pub session: RwLock<Option<Session>>,
+}
+
+pub struct Session {
+    pub db: FileDatabase,
+    /// Shared with analysis tasks, which run while the lock is released.
+    pub schema: Arc<Schema>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -29,8 +42,13 @@ pub enum StartupError {
 /// TypeScript bindings, so the two cannot drift apart.
 #[must_use]
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(collect_commands![commands::app_info, commands::get_config])
+    tauri_specta::Builder::<tauri::Wry>::new().commands(collect_commands![
+        commands::app_info,
+        commands::get_config,
+        commands::open_database,
+        commands::close_database,
+        commands::analyze_query,
+    ])
 }
 
 /// Starts the app.
@@ -52,9 +70,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
 
     let builder = specta_builder();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             paths,
             config: loaded,
+            session: RwLock::new(None),
         })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {

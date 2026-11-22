@@ -16,6 +16,9 @@ anyhow = "1.0.104"
 clap = { version = "4.6.9", features = ["derive"] }
 directories = "6.0.0"
 dotenvy = "0.15.7"
+# Bundled: DuckDB is compiled in, so users install nothing. Parquet is the only extension, linked
+# statically, because downloaded extensions would need network access at run time.
+duckdb = { version = "1.20001.0", features = ["bundled", "parquet"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -23,10 +26,15 @@ serde_json = "1.0.154"
 # silently changing the generated bindings.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
+sqlparser = { version = "0.64.0", features = ["visitor"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tauri = "2.12.7"
 tauri-build = "2.7.6"
+tauri-plugin-dialog = "2.8.4"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
 toml = "1.2.2"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"

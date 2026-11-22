@@ -2,3 +2,7 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+
+# Product names, not code: without this, pedantic lints ask for backticks around them. ".." keeps
+# clippy's built-in list.
+doc-valid-idents = ["DuckDB", "SQLite", "PostgreSQL", "MySQL", "MariaDB", ".."]

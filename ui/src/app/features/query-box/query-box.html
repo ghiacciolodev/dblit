@@ -1,0 +1,36 @@
+<label class="label" for="query" i18n="@@query.label">Query</label>
+<textarea
+  id="query"
+  class="input"
+  spellcheck="false"
+  autocomplete="off"
+  i18n-placeholder="@@query.placeholder"
+  placeholder="SELECT ... FROM ... JOIN ..."
+  [value]="session.query()"
+  (input)="onInput($event)"
+  aria-describedby="query-status"
+></textarea>
+
+<div id="query-status" class="status" aria-live="polite">
+  @if (session.footprint(); as footprint) {
+    @if (used() > 0) {
+      <span i18n="@@query.used"
+        >{used(), plural, =1 {1 table} other {{{ used() }} tables}} in the diagram</span
+      >
+    }
+    @if (!footprint.complete) {
+      <span class="muted" i18n="@@query.partial"
+        >incomplete query, highlight from the tables found so far</span
+      >
+    }
+    @for (d of unknown(); track $index) {
+      <span class="problem">{{ d.message }}</span>
+    }
+    @if (syntax(); as s) {
+      <details class="syntax">
+        <summary i18n="@@query.syntax">Syntax error</summary>
+        <code>{{ s.message }}</code>
+      </details>
+    }
+  }
+</div>

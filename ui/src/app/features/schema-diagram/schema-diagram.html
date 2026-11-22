@@ -1,0 +1,82 @@
+<!-- The wrapper is focusable so the diagram can be panned and zoomed from the keyboard. -->
+<div
+  class="frame"
+  tabindex="0"
+  role="group"
+  i18n-aria-label="@@diagram.label"
+  aria-label="Schema diagram. Arrow keys move, plus and minus zoom, zero fits the view."
+  (keydown)="onKeyDown($event)"
+>
+  <svg
+    #canvas
+    class="canvas"
+    [class.has-hit]="anyHighlighted()"
+    [class.partial]="partial()"
+    aria-hidden="true"
+    (wheel)="onWheel($event)"
+    (pointerdown)="onPointerDown($event)"
+    (pointermove)="onPointerMove($event)"
+    (pointerup)="onPointerUp()"
+    (pointercancel)="onPointerUp()"
+  >
+    <g [attr.transform]="transform()">
+      @for (edge of edges(); track edge.id) {
+        <path class="edge" [class.hit]="edge.hit" [attr.d]="edge.d" />
+        <circle
+          class="edge-end"
+          [class.hit]="edge.hit"
+          [attr.cx]="edge.end.x"
+          [attr.cy]="edge.end.y"
+          r="3"
+        />
+      }
+      @for (t of tables(); track t.table.id) {
+        <g
+          class="table"
+          [class.hit]="t.hit"
+          [class.view]="t.table.kind === 'view'"
+          [attr.transform]="t.transform"
+        >
+          <rect class="box" [attr.width]="t.width" [attr.height]="t.height" rx="6" />
+          <path
+            class="head"
+            [attr.d]="
+              'M0 6a6 6 0 0 1 6-6h' +
+              (t.width - 12) +
+              'a6 6 0 0 1 6 6v' +
+              (box.header - 6) +
+              'h-' +
+              t.width +
+              'z'
+            "
+          />
+          <text class="title" [attr.x]="box.paddingX" y="19">{{ t.table.name }}</text>
+          @for (c of t.columns; track c.column.name) {
+            <text class="col" [class.key]="c.key" [attr.x]="box.paddingX" [attr.y]="c.y">
+              {{ c.column.name }}
+            </text>
+            <text class="type" [attr.x]="t.width - box.paddingX" [attr.y]="c.y">
+              {{ c.column.data_type }}
+            </text>
+          }
+        </g>
+      }
+    </g>
+  </svg>
+
+  <div class="controls">
+    <button type="button" (click)="fit()" i18n="@@diagram.fit">Fit</button>
+  </div>
+
+  @if (layoutError(); as error) {
+    <p class="status" role="alert" i18n="@@diagram.layoutError">The layout failed: {{ error }}</p>
+  } @else if (!layout()) {
+    <p class="status" i18n="@@diagram.layingOut">Laying out the schema...</p>
+  }
+
+  <p class="sr-only" aria-live="polite">
+    @if (announcement()) {
+      <ng-container i18n="@@diagram.uses">The query uses: {{ announcement() }}</ng-container>
+    }
+  </p>
+</div>

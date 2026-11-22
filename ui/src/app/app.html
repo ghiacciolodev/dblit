@@ -1,59 +1,79 @@
 <header class="bar">
   <h1 class="brand">dblit</h1>
+  @if (session.database(); as db) {
+    <span class="db" [title]="db.path">{{ db.name }}</span>
+    <button
+      type="button"
+      (click)="session.open()"
+      [disabled]="session.opening()"
+      i18n="@@app.openOther"
+    >
+      Open another file
+    </button>
+    <button type="button" (click)="session.close()" i18n="@@app.close">Close</button>
+  }
   @if (store.info(); as info) {
     <span class="version" i18n="@@app.version">version {{ info.version }}</span>
   }
 </header>
 
-<main class="content">
-  @if (store.loadError(); as error) {
-    <section class="panel panel-error" role="alert">
-      <h2 i18n="@@app.loadError.title">The backend did not respond</h2>
-      <p i18n="@@app.loadError.body">
-        The interface works only inside the desktop app. Start it with <code>just dev</code>.
-      </p>
-      <pre>{{ error }}</pre>
-    </section>
-  }
+@if (store.loadError(); as error) {
+  <section class="panel panel-error" role="alert">
+    <h2 i18n="@@app.loadError.title">The backend did not respond</h2>
+    <p i18n="@@app.loadError.body">
+      The interface works only inside the desktop app. Start it with <code>just dev</code>.
+    </p>
+    <pre>{{ error }}</pre>
+  </section>
+}
 
-  @if (store.warnings().length > 0) {
-    <section class="panel panel-warning" aria-labelledby="warnings-title">
-      <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
-      <p i18n="@@app.warnings.body">These keys kept their default value.</p>
-      <ul class="warnings">
-        @for (warning of store.warnings(); track $index) {
-          <li>
-            @if (warning.key) {
-              <code>{{ warning.key }}</code>
-            }
-            @if (warning.value !== null) {
-              = <code>{{ warning.value }}</code>
-            }
-            <span class="reason">{{ warning.reason }}</span>
-            <span class="source">{{ warning.source }}</span>
-          </li>
-        }
-      </ul>
-    </section>
-  }
+@if (store.warnings().length > 0) {
+  <section class="panel panel-warning" aria-labelledby="warnings-title">
+    <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
+    <ul class="warnings">
+      @for (warning of store.warnings(); track $index) {
+        <li>
+          @if (warning.key) {
+            <code>{{ warning.key }}</code>
+          }
+          @if (warning.value !== null) {
+            = <code>{{ warning.value }}</code>
+          }
+          <span class="reason">{{ warning.reason }} ({{ warning.source }})</span>
+        </li>
+      }
+    </ul>
+  </section>
+}
 
-  @if (store.info(); as info) {
-    <section class="panel" aria-labelledby="paths-title">
-      <h2 id="paths-title" i18n="@@app.paths.title">Files</h2>
-      <dl class="paths">
-        <dt i18n="@@app.paths.config">Configuration</dt>
-        <dd>
-          <code>{{ info.paths.config_file }}</code>
-        </dd>
-        <dt i18n="@@app.paths.data">Data</dt>
-        <dd>
-          <code>{{ info.paths.data_dir }}</code>
-        </dd>
-        <dt i18n="@@app.paths.logs">Logs</dt>
-        <dd>
-          <code>{{ info.paths.log_dir }}</code>
-        </dd>
-      </dl>
-    </section>
-  }
-</main>
+@if (session.error(); as error) {
+  <section class="panel panel-error" role="alert">
+    <p>{{ error }}</p>
+  </section>
+}
+
+@if (session.schema(); as schema) {
+  <main class="workspace">
+    <app-schema-diagram
+      class="diagram"
+      [schema]="schema"
+      [highlighted]="session.highlighted()"
+      [partial]="session.partial()"
+    />
+    <app-query-box />
+  </main>
+} @else {
+  <main class="empty">
+    <h2 i18n="@@app.empty.title">Open a database file</h2>
+    <p i18n="@@app.empty.body">SQLite and DuckDB files open read-only: dblit never changes them.</p>
+    <button
+      type="button"
+      class="primary"
+      (click)="session.open()"
+      [disabled]="session.opening()"
+      i18n="@@app.open"
+    >
+      Open file...
+    </button>
+  </main>
+}

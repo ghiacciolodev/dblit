@@ -3,8 +3,14 @@ use std::path::Path;
 fn main() {
     // Listing the commands makes Tauri generate one permission per command. The webview can then
     // call only what `capabilities/main.json` grants, instead of every registered command.
-    let mut attributes = tauri_build::Attributes::new()
-        .app_manifest(tauri_build::AppManifest::new().commands(&["app_info", "get_config"]));
+    let mut attributes =
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
+            "app_info",
+            "get_config",
+            "open_database",
+            "close_database",
+            "analyze_query",
+        ]));
 
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");

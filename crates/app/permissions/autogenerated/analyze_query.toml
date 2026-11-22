@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analyze-query"
+description = "Enables the analyze_query command without any pre-configured scope."
+commands.allow = ["analyze_query"]
+
+[[permission]]
+identifier = "deny-analyze-query"
+description = "Denies the analyze_query command without any pre-configured scope."
+commands.deny = ["analyze_query"]

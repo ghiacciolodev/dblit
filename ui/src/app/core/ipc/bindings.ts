@@ -9,6 +9,18 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigSnapshot_Serialize>("get_config", undefined, options),
+	/**
+	 *  Shows the native file picker and opens the chosen file read-only. Returns `None` when the
+	 *  user cancels. The picker runs here, not in the webview, so the interface never gets file
+	 *  system access: it only learns the path that was chosen.
+	 */
+	openDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize | null>("open_database", undefined, options),
+	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
+	/**
+	 *  Finds the schema tables a query uses. Runs on the blocking pool because it is called on every
+	 *  keystroke and must not stall the async runtime.
+	 */
+	analyzeQuery: (sql: string, options?: InvokeOptions) => __TAURI_INVOKE<QueryFootprint_Serialize>("analyze_query", { sql }, options),
 };
 
 /* Types */
@@ -22,6 +34,22 @@ export type AppPaths = {
 	config_file: string,
 	data_dir: string,
 	log_dir: string,
+};
+
+export type Column = {
+	name: string,
+	/**  As declared. SQLite accepts any text here, so it is not normalised. */
+	data_type: string,
+	nullable: boolean,
+};
+
+/**
+ *  What the webview receives when a command fails. The code is stable for the UI to branch on;
+ *  the message is for people.
+ */
+export type CommandError = {
+	code: ErrorCode,
+	message: string,
 };
 
 export type Config = Config_Serialize | Config_Deserialize;
@@ -81,7 +109,27 @@ export type Config_Serialize = {
 	logging: Logging_Serialize,
 };
 
+export type Diagnostic = Diagnostic_Serialize | Diagnostic_Deserialize;
+
+export type DiagnosticKind = "unknown_table" | "syntax";
+
+export type Diagnostic_Deserialize = {
+	kind: DiagnosticKind,
+	message: string,
+	span?: TextSpan | null,
+};
+
+export type Diagnostic_Serialize = {
+	kind: DiagnosticKind,
+	message: string,
+	span: TextSpan | null,
+};
+
+export type Dialect = "sqlite" | "duckdb";
+
 export type Effort = "low" | "medium" | "high";
+
+export type ErrorCode = "no_database" | "open_failed" | "introspection_failed" | "invalid_input" | "internal";
 
 /**  One threshold per dialect: Postgres and MySQL report plan costs in unrelated units. */
 export type ExplainCostThreshold = ExplainCostThreshold_Serialize | ExplainCostThreshold_Deserialize;
@@ -98,6 +146,8 @@ export type ExplainCostThreshold_Serialize = {
 	mysql: PositiveCost,
 };
 
+export type FileKind = "sqlite" | "duckdb";
+
 export type General = General_Serialize | General_Deserialize;
 
 export type General_Deserialize = {
@@ -111,6 +161,12 @@ export type General_Serialize = {
 };
 
 export type HttpUrl = string;
+
+export type Index = {
+	name: string,
+	unique: boolean,
+	columns: string[],
+};
 
 export type Language = "system" | "it" | "en";
 
@@ -174,6 +230,24 @@ export type Logging_Serialize = {
  */
 export type ModelName = string;
 
+export type OpenedDatabase = OpenedDatabase_Serialize | OpenedDatabase_Deserialize;
+
+export type OpenedDatabase_Deserialize = {
+	/**  File name without folders, for the title bar. */
+	name: string,
+	path: string,
+	kind: FileKind,
+	schema: Schema_Deserialize,
+};
+
+export type OpenedDatabase_Serialize = {
+	/**  File name without folders, for the title bar. */
+	name: string,
+	path: string,
+	kind: FileKind,
+	schema: Schema_Serialize,
+};
+
 export type PositiveCost = number | null;
 
 export type Privacy = Privacy_Serialize | Privacy_Deserialize;
@@ -194,6 +268,123 @@ export type Privacy_Serialize = {
 
 export type Provider = "anthropic" | "ollama";
 
+export type QueryFootprint = QueryFootprint_Serialize | QueryFootprint_Deserialize;
+
+export type QueryFootprint_Deserialize = {
+	tables: TableUse_Deserialize[],
+	diagnostics: Diagnostic_Deserialize[],
+	/**
+	 *  False when the query did not parse and the result comes from the token scan: the UI shows
+	 *  it dimmed, because it can be incomplete.
+	 */
+	complete: boolean,
+};
+
+export type QueryFootprint_Serialize = {
+	tables: TableUse_Serialize[],
+	diagnostics: Diagnostic_Serialize[],
+	/**
+	 *  False when the query did not parse and the result comes from the token scan: the UI shows
+	 *  it dimmed, because it can be incomplete.
+	 */
+	complete: boolean,
+};
+
+/**  A link between columns of two tables. Composite keys keep their columns in matching order. */
+export type Relation = {
+	from_table: string,
+	from_columns: string[],
+	to_table: string,
+	to_columns: string[],
+	source: RelationSource,
+};
+
+export type RelationSource = "declared";
+
 export type SampleRowsPolicy = "always" | "ask" | "never";
+
+export type Schema = Schema_Serialize | Schema_Deserialize;
+
+export type Schema_Deserialize = {
+	dialect: Dialect,
+	tables: Table_Deserialize[],
+	relations: Relation[],
+};
+
+export type Schema_Serialize = {
+	dialect: Dialect,
+	tables: Table_Serialize[],
+	relations: Relation[],
+};
+
+export type Table = Table_Serialize | Table_Deserialize;
+
+export type TableKind = "table" | "view";
+
+export type TableUse = TableUse_Serialize | TableUse_Deserialize;
+
+export type TableUseKind = "table" | "cte" | "unknown";
+
+export type TableUse_Deserialize = {
+	/**  The schema table this reference resolves to; `None` for CTEs and unknown names. */
+	table_id?: string | null,
+	/**  The name as written in the query. */
+	name: string,
+	kind: TableUseKind,
+	span: TextSpan,
+};
+
+export type TableUse_Serialize = {
+	/**  The schema table this reference resolves to; `None` for CTEs and unknown names. */
+	table_id: string | null,
+	/**  The name as written in the query. */
+	name: string,
+	kind: TableUseKind,
+	span: TextSpan,
+};
+
+export type Table_Deserialize = {
+	/**
+	 *  Stable key used by the UI and by query analysis: `namespace.name`, or just `name` when the
+	 *  engine has a single namespace.
+	 */
+	id: string,
+	namespace?: string | null,
+	name: string,
+	kind: TableKind,
+	columns: Column[],
+	primary_key: string[],
+	indexes: Index[],
+	/**
+	 *  From catalog statistics, never from `COUNT(*)`: counting a large table would make opening
+	 *  a database slow. `None` when the engine keeps no estimate.
+	 */
+	estimated_rows?: number | null,
+};
+
+export type Table_Serialize = {
+	/**
+	 *  Stable key used by the UI and by query analysis: `namespace.name`, or just `name` when the
+	 *  engine has a single namespace.
+	 */
+	id: string,
+	namespace: string | null,
+	name: string,
+	kind: TableKind,
+	columns: Column[],
+	primary_key: string[],
+	indexes: Index[],
+	/**
+	 *  From catalog statistics, never from `COUNT(*)`: counting a large table would make opening
+	 *  a database slow. `None` when the engine keeps no estimate.
+	 */
+	estimated_rows: number | null,
+};
+
+/**  A range of the query text in UTF-16 code units, the unit JavaScript strings and the editor use. */
+export type TextSpan = {
+	start: number,
+	end: number,
+};
 
 export type Theme = "system" | "light" | "dark";

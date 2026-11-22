@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-current-database"
+description = "Enables the current_database command without any pre-configured scope."
+commands.allow = ["current_database"]
+
+[[permission]]
+identifier = "deny-current-database"
+description = "Denies the current_database command without any pre-configured scope."
+commands.deny = ["current_database"]

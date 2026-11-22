@@ -12,17 +12,40 @@ ui := "pnpm --dir ui"
 default:
     @just --list
 
-# First setup: frontend dependencies (the Rust toolchain installs itself on the first cargo call)
-setup:
+# First setup: frontend dependencies and sample databases (the Rust toolchain installs itself on
+# the first cargo call)
+setup: && seed
     {{ ui }} install --frozen-lockfile
 
-# Print the version of every tool the project needs
-doctor:
+# Regenerate samples/shop.sqlite and samples/shop.duckdb (fixed seed, same rows every time)
+seed:
+    cargo run -q -p dblit-test-support --bin seed -- samples
+
+# Print the version of every tool the project needs and the size of the build cache
+doctor: && cache-size
     rustup --version
     cargo --version
     node --version
     pnpm --version
     just --version
+
+# Cargo keeps every old build next to the new one; each DuckDB build adds about 3 GB, so the
+# cache only shrinks with `just clean`.
+max_cache_gb := "15"
+
+# Size of the Rust build cache, with a hint when it is time to clean it
+[windows]
+cache-size:
+    @if (Test-Path target) { $gb = (Get-ChildItem target -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB; 'target/: {0:N1} GB' -f $gb; if ($gb -gt {{ max_cache_gb }}) { 'Over {{ max_cache_gb }} GB: run `just clean`' } } else { 'target/: empty' }
+
+# Size of the Rust build cache, with a hint when it is time to clean it
+[unix]
+cache-size:
+    @if [ -d target ]; then kb=$(du -sk target | cut -f1); echo "target/: $((kb / 1048576)) GB"; if [ "$kb" -gt $(({{ max_cache_gb }} * 1048576)) ]; then echo "Over {{ max_cache_gb }} GB: run \`just clean\`"; fi; else echo "target/: empty"; fi
+
+# Delete the Rust build cache; the next build recompiles everything (about 5 minutes)
+clean:
+    cargo clean
 
 # Run the desktop app with live reload
 dev:

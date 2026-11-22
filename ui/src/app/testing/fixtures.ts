@@ -1,5 +1,13 @@
 import { Commands } from '../core/ipc/commands';
-import { AppInfo, ConfigSnapshot, OpenedDatabase, QueryFootprint, Schema } from '../core/ipc/types';
+import {
+  AppInfo,
+  ColumnRole,
+  ConfigSnapshot,
+  OpenedDatabase,
+  QueryFootprint,
+  QueryResult,
+  Schema,
+} from '../core/ipc/types';
 import { LayoutEngine } from '../features/schema-diagram/layout-engine';
 import { LayoutResult } from '../features/schema-diagram/layout.model';
 
@@ -35,6 +43,10 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
   };
 }
 
+function column(name: string) {
+  return { name, data_type: 'INTEGER', nullable: false };
+}
+
 export const shop: Schema = {
   dialect: 'sqlite',
   tables: [
@@ -43,10 +55,7 @@ export const shop: Schema = {
       namespace: null,
       name: 'customers',
       kind: 'table',
-      columns: [
-        { name: 'id', data_type: 'INTEGER', nullable: false },
-        { name: 'name', data_type: 'TEXT', nullable: false },
-      ],
+      columns: [column('id'), column('name')],
       primary_key: ['id'],
       indexes: [],
       estimated_rows: null,
@@ -56,10 +65,17 @@ export const shop: Schema = {
       namespace: null,
       name: 'orders',
       kind: 'table',
-      columns: [
-        { name: 'id', data_type: 'INTEGER', nullable: false },
-        { name: 'customer_id', data_type: 'INTEGER', nullable: false },
-      ],
+      columns: [column('id'), column('customer_id')],
+      primary_key: ['id'],
+      indexes: [],
+      estimated_rows: null,
+    },
+    {
+      id: 'products',
+      namespace: null,
+      name: 'products',
+      kind: 'table',
+      columns: [column('id')],
       primary_key: ['id'],
       indexes: [],
       estimated_rows: null,
@@ -72,38 +88,93 @@ export const shop: Schema = {
       to_table: 'customers',
       to_columns: ['id'],
       source: 'declared',
+      confidence: null,
+    },
+    {
+      from_table: 'orders',
+      from_columns: ['id'],
+      to_table: 'products',
+      to_columns: ['id'],
+      source: 'inferred',
+      confidence: 80,
     },
   ],
 };
 
 export const opened: OpenedDatabase = {
   name: 'shop.sqlite',
-  path: '/data/shop.sqlite',
+  source: '/data/shop.sqlite',
   kind: 'sqlite',
   schema: shop,
+  positions: [],
 };
 
-export function footprint(tableIds: string[], complete = true): QueryFootprint {
+export function footprint(
+  tableIds: string[],
+  options: {
+    complete?: boolean;
+    columns?: [string, string, ColumnRole][];
+    joins?: { left: string; right: string; relation: number | null }[];
+  } = {},
+): QueryFootprint {
+  const span = { start: 0, end: 1 };
   return {
     tables: tableIds.map((id, i) => ({
       table_id: id,
       name: id,
+      alias: null,
       kind: 'table',
       span: { start: i * 10, end: i * 10 + id.length },
     })),
+    columns: (options.columns ?? []).map(([table_id, column, role]) => ({
+      table_id,
+      column,
+      role,
+      span,
+    })),
+    joins: (options.joins ?? []).map((j) => ({
+      left: { table_id: j.left, column: 'id' },
+      right: { table_id: j.right, column: 'id' },
+      kind: 'inner',
+      relation: j.relation,
+      span,
+    })),
     diagnostics: [],
-    complete,
+    complete: options.complete ?? true,
   };
 }
+
+export const result: QueryResult = {
+  columns: [
+    { name: 'id', kind: 'integer' },
+    { name: 'name', kind: 'text' },
+  ],
+  rows: [
+    [1, 'Giulia'],
+    [2, null],
+  ],
+  truncated: false,
+  elapsed_ms: 3,
+};
 
 /** Every command answers with sensible data unless a test overrides it. */
 export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
   return {
     appInfo: async () => info,
     getConfig: async () => snapshot(),
+    currentDatabase: async () => null,
     openDatabase: async () => opened,
+    openRecent: async () => opened,
+    recentSources: async () => [],
     closeDatabase: async () => null,
     analyzeQuery: async () => footprint([]),
+    formatQuery: async (sql) => sql.toUpperCase(),
+    runQuery: async () => result,
+    cancelQuery: async () => undefined,
+    queryHistory: async () => [],
+    saveTablePosition: async () => null,
+    resetLayout: async () => null,
+    decideRelation: async () => shop,
     ...overrides,
   };
 }

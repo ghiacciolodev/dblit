@@ -1,17 +1,29 @@
-// The bindings export a Serialize and a Deserialize shape for each type. Data coming from Rust is
-// always the Serialize shape, so the rest of the app uses these names.
+// The bindings export a Serialize and a Deserialize shape for some types. Data coming from Rust
+// is always the Serialize shape, so the rest of the app uses these names.
 export type {
   AppInfo,
+  Cell,
+  CellKind,
   Column,
+  ColumnRole,
+  ColumnUse,
   CommandError,
   ConfigSnapshot_Serialize as ConfigSnapshot,
   ConfigWarning_Serialize as ConfigWarning,
+  Decision,
   Diagnostic_Serialize as Diagnostic,
+  HistoryEntry_Serialize as HistoryEntry,
+  JoinUse_Serialize as JoinUse,
   OpenedDatabase_Serialize as OpenedDatabase,
   QueryFootprint_Serialize as QueryFootprint,
-  Relation,
+  QueryResult,
+  RecentSource,
+  Relation_Serialize as Relation,
+  ResultColumn,
   Schema_Serialize as Schema,
+  Severity,
   Table_Serialize as Table,
+  TablePosition,
   TableUse_Serialize as TableUse,
   Theme,
 } from './bindings';
@@ -22,4 +34,24 @@ export function errorMessage(error: unknown): string {
     return String((error as { message: unknown }).message);
   }
   return String(error);
+}
+
+export function errorCode(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String((error as { code: unknown }).code);
+  }
+  return null;
+}
+
+/**
+ * Stable key of a relation, identical to `Relation::key` in Rust, used to remember decisions on
+ * inferred relations.
+ */
+export function relationKey(r: {
+  from_table: string;
+  from_columns: string[];
+  to_table: string;
+  to_columns: string[];
+}): string {
+  return `${r.from_table}(${r.from_columns.join(',')})>${r.to_table}(${r.to_columns.join(',')})`.toLowerCase();
 }

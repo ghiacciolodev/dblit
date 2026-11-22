@@ -6,8 +6,18 @@
   "permissions": [
     "allow-app-info",
     "allow-get-config",
+    "allow-current-database",
     "allow-open-database",
+    "allow-open-recent",
+    "allow-recent-sources",
     "allow-close-database",
-    "allow-analyze-query"
+    "allow-analyze-query",
+    "allow-format-query",
+    "allow-run-query",
+    "allow-cancel-query",
+    "allow-query-history",
+    "allow-save-table-position",
+    "allow-reset-layout",
+    "allow-decide-relation"
   ]
 }

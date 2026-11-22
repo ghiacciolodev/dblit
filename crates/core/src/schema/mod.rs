@@ -1,7 +1,12 @@
 //! Logical model of a database schema, independent of the engine it was read from.
 
 mod duckdb;
+mod infer;
 mod sqlite;
+
+pub use infer::infer_relations;
+
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -67,13 +72,36 @@ pub struct Relation {
     pub to_table: String,
     pub to_columns: Vec<String>,
     pub source: RelationSource,
+    /// For inferred relations, how sure the heuristic is, from 0 to 100.
+    pub confidence: Option<u8>,
+}
+
+impl Relation {
+    /// Stable identity across sessions, used to remember the user's decision on an inferred
+    /// relation. Lower case because both file engines ignore identifier case.
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!(
+            "{}({})>{}({})",
+            self.from_table,
+            self.from_columns.join(","),
+            self.to_table,
+            self.to_columns.join(",")
+        )
+        .to_lowercase()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum RelationSource {
+    /// A foreign key in the database.
     Declared,
+    /// Guessed from column names and types; drawn dashed until the user confirms it.
+    Inferred,
+    /// Inferred, then confirmed by the user.
+    Confirmed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,6 +124,17 @@ impl Schema {
     /// dialect's case rules.
     #[must_use]
     pub fn resolve_table(&self, parts: &[String]) -> Option<&Table> {
+        self.resolve_table_index(parts).map(|i| &self.tables[i])
+    }
+
+    /// Like [`Schema::resolve_table`], returning the position in `tables`.
+    #[must_use]
+    pub fn resolve_table_index(&self, parts: &[String]) -> Option<usize> {
+        let found = self.resolve_table_ref(parts)?;
+        self.tables.iter().position(|t| std::ptr::eq(t, found))
+    }
+
+    fn resolve_table_ref(&self, parts: &[String]) -> Option<&Table> {
         let eq = |a: &str, b: &str| {
             if self.dialect.case_insensitive_identifiers() {
                 a.eq_ignore_ascii_case(b)
@@ -127,6 +166,29 @@ impl Schema {
     }
 }
 
+/// Applies the user's past decisions to inferred relations: rejected ones disappear, confirmed
+/// ones are drawn like declared keys. `decisions` holds relation keys (see [`Relation::key`]).
+pub fn apply_decisions<'a>(
+    schema: &mut Schema,
+    decisions: impl IntoIterator<Item = (&'a str, crate::store::Decision)>,
+) {
+    use crate::store::Decision;
+    let decisions: std::collections::HashMap<&str, Decision> = decisions.into_iter().collect();
+    schema.relations.retain_mut(|relation| {
+        if relation.source != RelationSource::Inferred {
+            return true;
+        }
+        match decisions.get(relation.key().as_str()) {
+            Some(Decision::Rejected) => false,
+            Some(Decision::Confirmed) => {
+                relation.source = RelationSource::Confirmed;
+                true
+            }
+            None => true,
+        }
+    });
+}
+
 /// Reads tables, columns, keys and indexes with a fixed number of catalog queries, whatever the
 /// number of tables.
 ///
@@ -136,8 +198,8 @@ impl Schema {
 pub async fn introspect(db: &FileDatabase) -> Result<Schema, IntrospectError> {
     let mut schema = match db.engine() {
         Engine::Sqlite(pool) => sqlite::introspect(pool).await?,
-        Engine::Duckdb(conn) => {
-            let conn = conn.clone();
+        Engine::Duckdb(handle) => {
+            let conn = Arc::clone(&handle.conn);
             tokio::task::spawn_blocking(move || duckdb::introspect(&conn))
                 .await
                 .map_err(|_| IntrospectError::Interrupted)??

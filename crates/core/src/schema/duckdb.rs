@@ -162,6 +162,7 @@ fn read_constraints(
             to_table: catalog.tables[to].id.clone(),
             to_columns: split(target_columns.as_deref()),
             source: RelationSource::Declared,
+            confidence: None,
         };
         // Some versions list a key on both tables it connects.
         if !relations.contains(&relation) {

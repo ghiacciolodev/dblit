@@ -1,0 +1,437 @@
+//! The app's own SQLite database: recent files, diagram positions, decisions on inferred
+//! relations and query history. Never secrets.
+
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use sqlx::Row;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+
+/// History is for recalling recent work, not an audit log; old entries are dropped.
+const HISTORY_KEEP: i64 = 500;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the app database failed: {0}")]
+pub struct StoreError(#[from] sqlx::Error);
+
+impl From<sqlx::migrate::MigrateError> for StoreError {
+    fn from(error: sqlx::migrate::MigrateError) -> Self {
+        Self(sqlx::Error::Migrate(Box::new(error)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RecentSource {
+    pub source: String,
+    pub kind: String,
+    pub opened_at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TablePosition {
+    pub table_id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    Confirmed,
+    Rejected,
+}
+
+impl Decision {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct HistoryEntry {
+    pub id: f64,
+    pub sql: String,
+    pub ran_at: f64,
+    pub elapsed_ms: Option<u32>,
+    pub row_count: Option<u32>,
+    pub error: Option<String>,
+}
+
+/// What happened when a query ran, for the history.
+#[derive(Debug, Clone)]
+pub enum Outcome {
+    Rows { count: u32, elapsed_ms: u32 },
+    Failed(String),
+}
+
+#[derive(Clone)]
+pub struct Store {
+    pool: SqlitePool,
+}
+
+impl Store {
+    /// Opens (or creates) the store and applies pending migrations.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be opened or a migration fails.
+    pub async fn open(path: &Path) -> Result<Self, StoreError> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true);
+        Self::with_options(options).await
+    }
+
+    /// A throwaway store, used when the file cannot be opened so the app still starts.
+    ///
+    /// # Errors
+    ///
+    /// Fails only if SQLite itself cannot start.
+    pub async fn in_memory() -> Result<Self, StoreError> {
+        let options = SqliteConnectOptions::new().in_memory(true);
+        Self::with_options(options).await
+    }
+
+    async fn with_options(options: SqliteConnectOptions) -> Result<Self, StoreError> {
+        // One connection: writes are tiny and rare, and an in-memory database exists per
+        // connection, so a pool of several would split it.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        sqlx::migrate!("./migrations").run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn touch_recent(&self, source: &str, kind: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO recent_sources (source, kind, opened_at) VALUES (?, ?, ?)
+             ON CONFLICT (source) DO UPDATE SET kind = excluded.kind, opened_at = excluded.opened_at",
+        )
+        .bind(source)
+        .bind(kind)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn recent(&self, limit: u32) -> Result<Vec<RecentSource>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT source, kind, opened_at FROM recent_sources ORDER BY opened_at DESC LIMIT ?",
+        )
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(RecentSource {
+                    source: row.try_get(0)?,
+                    kind: row.try_get(1)?,
+                    opened_at: ms_to_f64(row.try_get(2)?),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `source` was opened before. Reopening from the recent list skips the file
+    /// picker, so only paths the user once chose themselves may be reopened that way.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn is_recent(&self, source: &str) -> Result<bool, StoreError> {
+        let found: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM recent_sources WHERE source = ?")
+                .bind(source)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(found.is_some())
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn positions(&self, source: &str) -> Result<Vec<TablePosition>, StoreError> {
+        let rows = sqlx::query("SELECT table_id, x, y FROM diagram_positions WHERE source = ?")
+            .bind(source)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(TablePosition {
+                    table_id: row.try_get(0)?,
+                    x: row.try_get(1)?,
+                    y: row.try_get(2)?,
+                })
+            })
+            .collect()
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn save_position(
+        &self,
+        source: &str,
+        position: &TablePosition,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO diagram_positions (source, table_id, x, y) VALUES (?, ?, ?, ?)
+             ON CONFLICT (source, table_id) DO UPDATE SET x = excluded.x, y = excluded.y",
+        )
+        .bind(source)
+        .bind(&position.table_id)
+        .bind(position.x)
+        .bind(position.y)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn clear_positions(&self, source: &str) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM diagram_positions WHERE source = ?")
+            .bind(source)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn relation_decisions(
+        &self,
+        source: &str,
+    ) -> Result<Vec<(String, Decision)>, StoreError> {
+        let rows =
+            sqlx::query("SELECT relation, decision FROM relation_decisions WHERE source = ?")
+                .bind(source)
+                .fetch_all(&self.pool)
+                .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let decision = match row.try_get::<String, _>(1)?.as_str() {
+                "confirmed" => Decision::Confirmed,
+                _ => Decision::Rejected,
+            };
+            out.push((row.try_get(0)?, decision));
+        }
+        Ok(out)
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn decide_relation(
+        &self,
+        source: &str,
+        relation: &str,
+        decision: Decision,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO relation_decisions (source, relation, decision, decided_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (source, relation) DO UPDATE
+             SET decision = excluded.decision, decided_at = excluded.decided_at",
+        )
+        .bind(source)
+        .bind(relation)
+        .bind(decision.as_str())
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Records a run and trims the history of that source.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn add_history(
+        &self,
+        source: &str,
+        sql: &str,
+        outcome: &Outcome,
+    ) -> Result<(), StoreError> {
+        let (elapsed, rows, error) = match outcome {
+            Outcome::Rows { count, elapsed_ms } => {
+                (Some(i64::from(*elapsed_ms)), Some(i64::from(*count)), None)
+            }
+            Outcome::Failed(message) => (None, None, Some(message.as_str())),
+        };
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO query_history (source, sql, ran_at, elapsed_ms, row_count, error)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(source)
+        .bind(sql)
+        .bind(now_ms())
+        .bind(elapsed)
+        .bind(rows)
+        .bind(error)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM query_history WHERE source = ?1 AND id NOT IN (
+                 SELECT id FROM query_history WHERE source = ?1 ORDER BY ran_at DESC, id DESC LIMIT ?2
+             )",
+        )
+        .bind(source)
+        .bind(HISTORY_KEEP)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Most recent first.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn history(&self, source: &str, limit: u32) -> Result<Vec<HistoryEntry>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, sql, ran_at, elapsed_ms, row_count, error FROM query_history
+             WHERE source = ? ORDER BY ran_at DESC, id DESC LIMIT ?",
+        )
+        .bind(source)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(HistoryEntry {
+                    id: ms_to_f64(row.try_get(0)?),
+                    sql: row.try_get(1)?,
+                    ran_at: ms_to_f64(row.try_get(2)?),
+                    elapsed_ms: row
+                        .try_get::<Option<i64>, _>(3)?
+                        .and_then(|v| u32::try_from(v).ok()),
+                    row_count: row
+                        .try_get::<Option<i64>, _>(4)?
+                        .and_then(|v| u32::try_from(v).ok()),
+                    error: row.try_get(5)?,
+                })
+            })
+            .collect()
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Ids and timestamps cross to JavaScript as numbers; both stay far below 2^53.
+#[allow(clippy::cast_precision_loss)]
+fn ms_to_f64(value: i64) -> f64 {
+    value as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn recent_sources_are_ordered_and_checkable() {
+        let store = Store::in_memory().await.unwrap();
+        store.touch_recent("/a.sqlite", "sqlite").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        store.touch_recent("/b.duckdb", "duckdb").await.unwrap();
+        let recent = store.recent(10).await.unwrap();
+        assert_eq!(recent[0].source, "/b.duckdb");
+        assert!(store.is_recent("/a.sqlite").await.unwrap());
+        assert!(!store.is_recent("/elsewhere").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn positions_are_saved_per_source() {
+        let store = Store::in_memory().await.unwrap();
+        let p = TablePosition {
+            table_id: "orders".into(),
+            x: 10.0,
+            y: 20.0,
+        };
+        store.save_position("/a", &p).await.unwrap();
+        store
+            .save_position(
+                "/a",
+                &TablePosition {
+                    x: 30.0,
+                    ..p.clone()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.positions("/a").await.unwrap()[0].x, 30.0);
+        assert_eq!(store.positions("/b").await.unwrap(), Vec::new());
+        store.clear_positions("/a").await.unwrap();
+        assert_eq!(store.positions("/a").await.unwrap(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn decisions_replace_each_other() {
+        let store = Store::in_memory().await.unwrap();
+        store
+            .decide_relation("/a", "r1", Decision::Rejected)
+            .await
+            .unwrap();
+        store
+            .decide_relation("/a", "r1", Decision::Confirmed)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.relation_decisions("/a").await.unwrap(),
+            [("r1".to_owned(), Decision::Confirmed)]
+        );
+    }
+
+    #[tokio::test]
+    async fn history_is_trimmed_and_newest_first() {
+        let store = Store::in_memory().await.unwrap();
+        for i in 0..(HISTORY_KEEP + 5) {
+            store
+                .add_history(
+                    "/a",
+                    &format!("SELECT {i}"),
+                    &Outcome::Rows {
+                        count: 1,
+                        elapsed_ms: 2,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        store
+            .add_history("/a", "SELECT x", &Outcome::Failed("no such column".into()))
+            .await
+            .unwrap();
+        let all = store.history("/a", 10_000).await.unwrap();
+        assert_eq!(i64::try_from(all.len()).unwrap(), HISTORY_KEEP);
+        assert_eq!(all[0].sql, "SELECT x");
+        assert_eq!(all[0].error.as_deref(), Some("no such column"));
+    }
+}

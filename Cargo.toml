@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/app", "crates/cli"]
+members = ["crates/core", "crates/app", "crates/cli", "crates/test-support"]
 
 [workspace.package]
 version = "0.0.1"
@@ -20,6 +20,8 @@ dotenvy = "0.15.7"
 # statically, because downloaded extensions would need network access at run time.
 duckdb = { version = "1.20001.0", features = ["bundled", "parquet"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+proptest = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # specta and tauri-specta are still release candidates: exact pins keep an RC bump from
@@ -27,14 +29,20 @@ serde_json = "1.0.154"
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
 sqlparser = { version = "0.64.0", features = ["visitor"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite",
+    "migrate",
+    "macros",
+] }
 tauri = "2.12.7"
 tauri-build = "2.7.6"
 tauri-plugin-dialog = "2.8.4"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false }
 toml = "1.2.2"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
@@ -48,6 +56,16 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+# Debug info for dependencies is never used while working on dblit, and the bundled DuckDB C++
+# library alone weighs about 2.8 GB with it: every build variant kept another copy in target/.
+# Optimising dependencies also keeps debug-build queries on the sample data fast.
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.dev.build-override]
+debug = false
 
 [profile.release]
 codegen-units = 1

@@ -7,8 +7,11 @@ pub mod analyze;
 pub mod config;
 pub mod connect;
 pub mod dialect;
+pub mod exec;
+pub mod guard;
 pub mod paths;
 pub mod schema;
+pub mod store;
 
 #[cfg(test)]
 mod test_support;

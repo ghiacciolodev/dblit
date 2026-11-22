@@ -182,6 +182,7 @@ async fn read_foreign_keys(
                 to_table: catalog.tables[to_i].id.clone(),
                 to_columns: Vec::new(),
                 source: RelationSource::Declared,
+                confidence: None,
             });
             current = Some(key);
         }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-format-query"
+description = "Enables the format_query command without any pre-configured scope."
+commands.allow = ["format_query"]
+
+[[permission]]
+identifier = "deny-format-query"
+description = "Denies the format_query command without any pre-configured scope."
+commands.deny = ["format_query"]

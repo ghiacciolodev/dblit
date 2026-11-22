@@ -22,6 +22,13 @@ async function render(commands: Commands) {
   return { fixture, el };
 }
 
+async function step(fixture: { detectChanges(): void }) {
+  await settle();
+  fixture.detectChanges();
+  await settle();
+  fixture.detectChanges();
+}
+
 describe('App', () => {
   afterEach(() => document.documentElement.removeAttribute('data-theme'));
 
@@ -70,17 +77,26 @@ describe('App', () => {
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('no tauri');
   });
 
-  it('opens a file and draws its tables', async () => {
+  it('lists recent files', async () => {
+    const { el } = await render(
+      fakeCommands({
+        recentSources: async () => [{ source: '/data/shop.sqlite', kind: 'sqlite', opened_at: 1 }],
+      }),
+    );
+
+    expect(el.querySelector('.recent')?.textContent).toContain('shop.sqlite');
+  });
+
+  it('opens a file and shows the diagram, the editor and the results area', async () => {
     const { fixture, el } = await render(fakeCommands());
 
     (el.querySelector('.empty button') as HTMLButtonElement).click();
-    await settle();
-    fixture.detectChanges();
-    await settle();
-    fixture.detectChanges();
+    await step(fixture);
 
     expect(el.querySelector('.db')?.textContent).toContain('shop.sqlite');
     const titles = [...el.querySelectorAll('.table .title')].map((t) => t.textContent?.trim());
-    expect(titles).toEqual(['customers', 'orders']);
+    expect(titles).toEqual(['customers', 'orders', 'products']);
+    expect(el.querySelector('app-sql-editor')).not.toBeNull();
+    expect(el.querySelector('app-results-table')).not.toBeNull();
   });
 });

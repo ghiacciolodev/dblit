@@ -4,60 +4,98 @@
   tabindex="0"
   role="group"
   i18n-aria-label="@@diagram.label"
-  aria-label="Schema diagram. Arrow keys move, plus and minus zoom, zero fits the view."
+  aria-label="Schema diagram. Arrow keys move, plus and minus zoom, zero fits the view, Ctrl+K finds a table."
   (keydown)="onKeyDown($event)"
 >
   <svg
     #canvas
     class="canvas"
     [class.has-hit]="anyHighlighted()"
-    [class.partial]="partial()"
+    [class.partial]="session.partial()"
+    [attr.data-detail]="detail()"
     aria-hidden="true"
     (wheel)="onWheel($event)"
-    (pointerdown)="onPointerDown($event)"
+    (pointerdown)="onBackgroundDown($event)"
     (pointermove)="onPointerMove($event)"
     (pointerup)="onPointerUp()"
     (pointercancel)="onPointerUp()"
   >
     <g [attr.transform]="transform()">
       @for (edge of edges(); track edge.id) {
-        <path class="edge" [class.hit]="edge.hit" [attr.d]="edge.d" />
-        <circle
-          class="edge-end"
+        <g
+          class="edge"
           [class.hit]="edge.hit"
-          [attr.cx]="edge.end.x"
-          [attr.cy]="edge.end.y"
-          r="3"
-        />
+          [class.joined]="edge.joined"
+          [class.inferred]="edge.inferred"
+          [class.selected]="edge.selected"
+          (pointerdown)="onEdgeDown($event, edge.index)"
+        >
+          <path class="edge-hitbox" [attr.d]="edge.d" />
+          <path class="edge-line" [attr.d]="edge.d" />
+          <circle class="edge-end" [attr.cx]="edge.end.x" [attr.cy]="edge.end.y" r="3" />
+        </g>
       }
-      @for (t of tables(); track t.table.id) {
+      @for (loose of looseEdges(); track loose.id) {
+        <path class="loose" [attr.d]="loose.d" />
+      }
+      @for (t of visibleTables(); track t.table.id) {
         <g
           class="table"
           [class.hit]="t.hit"
+          [class.selected]="t.selected"
           [class.view]="t.table.kind === 'view'"
-          [attr.transform]="t.transform"
+          [attr.transform]="'translate(' + t.box.x + ' ' + t.box.y + ')'"
+          (pointerdown)="onTableDown($event, t)"
+          (pointerenter)="hover(t.table.id)"
+          (pointerleave)="hover(null)"
         >
-          <rect class="box" [attr.width]="t.width" [attr.height]="t.height" rx="6" />
+          <rect class="box" [attr.width]="t.box.width" [attr.height]="t.box.height" rx="6" />
           <path
             class="head"
             [attr.d]="
               'M0 6a6 6 0 0 1 6-6h' +
-              (t.width - 12) +
+              (t.box.width - 12) +
               'a6 6 0 0 1 6 6v' +
               (box.header - 6) +
               'h-' +
-              t.width +
+              t.box.width +
               'z'
             "
           />
           <text class="title" [attr.x]="box.paddingX" y="19">{{ t.table.name }}</text>
-          @for (c of t.columns; track c.column.name) {
-            <text class="col" [class.key]="c.key" [attr.x]="box.paddingX" [attr.y]="c.y">
-              {{ c.column.name }}
-            </text>
-            <text class="type" [attr.x]="t.width - box.paddingX" [attr.y]="c.y">
-              {{ c.column.data_type }}
-            </text>
+          @if (detail() !== 'names') {
+            @for (c of t.columns; track c.name) {
+              @if (c.used) {
+                <rect
+                  class="used"
+                  x="1"
+                  [attr.y]="c.y - 14"
+                  [attr.width]="t.box.width - 2"
+                  [attr.height]="box.row"
+                />
+              }
+              <text
+                class="col"
+                [class.key]="c.key"
+                [attr.x]="box.paddingX"
+                [attr.y]="c.y"
+                (pointerdown)="onColumnDown($event)"
+                (click)="insertColumn(t, c.name)"
+              >
+                {{ c.name }}
+                @if (c.marks) {
+                  <tspan class="marks" dx="6">
+                    {{ c.marks }}
+                    <title>{{ c.title }}</title>
+                  </tspan>
+                }
+              </text>
+              @if (detail() === 'full') {
+                <text class="type" [attr.x]="t.box.width - box.paddingX" [attr.y]="c.y">
+                  {{ c.type }}
+                </text>
+              }
+            }
           }
         </g>
       }
@@ -65,8 +103,121 @@
   </svg>
 
   <div class="controls">
+    @if (selectedTable(); as table) {
+      <span class="focus" role="group" i18n-aria-label="@@diagram.focusLabel" aria-label="Focus">
+        <span class="label" i18n="@@diagram.focus">Focus</span>
+        <button
+          type="button"
+          [attr.aria-pressed]="session.focusDepth() === 0"
+          (click)="setFocus(0)"
+          i18n="@@diagram.focusOff"
+        >
+          off
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="session.focusDepth() === 1"
+          (click)="setFocus(1)"
+        >
+          1
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="session.focusDepth() === 2"
+          (click)="setFocus(2)"
+        >
+          2
+        </button>
+      </span>
+    }
+    <button type="button" (click)="searching.set(true)" title="Ctrl+K" i18n="@@diagram.find">
+      Find
+    </button>
     <button type="button" (click)="fit()" i18n="@@diagram.fit">Fit</button>
+    @if (session.positions().size > 0) {
+      <button type="button" (click)="resetLayout()" i18n="@@diagram.reset">Reset layout</button>
+    }
   </div>
+
+  @if (selectedRelation(); as relation) {
+    <div
+      class="panel"
+      role="region"
+      i18n-aria-label="@@diagram.relationPanel"
+      aria-label="Selected relation"
+    >
+      <code>{{ relationLabel(relation) }}</code>
+      <span class="muted">
+        @switch (relation.source) {
+          @case ('declared') {
+            <ng-container i18n="@@relation.declared">foreign key</ng-container>
+          }
+          @case ('confirmed') {
+            <ng-container i18n="@@relation.confirmed">confirmed by you</ng-container>
+          }
+          @default {
+            <ng-container i18n="@@relation.inferred"
+              >inferred from names ({{ relation.confidence }}%)</ng-container
+            >
+          }
+        }
+      </span>
+      <span class="actions">
+        @if (relation.source === 'inferred') {
+          <button type="button" (click)="decide('confirmed')" i18n="@@relation.confirm">
+            Confirm
+          </button>
+          <button type="button" (click)="decide('rejected')" i18n="@@relation.reject">
+            Reject
+          </button>
+        } @else if (relation.source === 'confirmed') {
+          <button type="button" (click)="decide('rejected')" i18n="@@relation.forget">
+            Remove
+          </button>
+        }
+        <button type="button" (click)="insertJoin(relation)" i18n="@@relation.insertJoin">
+          Insert JOIN
+        </button>
+      </span>
+    </div>
+  }
+
+  @if (minimap(); as map) {
+    <svg
+      class="minimap"
+      [attr.width]="minimapSize.width"
+      [attr.height]="minimapSize.height"
+      aria-hidden="true"
+      (pointerdown)="onMinimapDown($event)"
+      (pointermove)="onPointerMove($event)"
+      (pointerup)="onPointerUp()"
+    >
+      @for (r of map.tables; track $index) {
+        <rect
+          class="mini-table"
+          [attr.x]="r.x"
+          [attr.y]="r.y"
+          [attr.width]="r.width"
+          [attr.height]="r.height"
+        />
+      }
+      <rect
+        class="mini-view"
+        [attr.x]="map.viewport.x"
+        [attr.y]="map.viewport.y"
+        [attr.width]="map.viewport.width"
+        [attr.height]="map.viewport.height"
+      />
+    </svg>
+  }
+
+  @if (searching()) {
+    <app-table-search
+      [tables]="session.schema()?.tables ?? []"
+      (picked)="found($event)"
+      (closed)="searching.set(false)"
+    />
+  }
 
   @if (layoutError(); as error) {
     <p class="status" role="alert" i18n="@@diagram.layoutError">The layout failed: {{ error }}</p>

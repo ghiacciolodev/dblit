@@ -2,30 +2,32 @@
 
 mod commands;
 mod logging;
+mod session;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
 
 use dblit_core::config::{self, LoadedConfig};
-use dblit_core::connect::FileDatabase;
 use dblit_core::paths::{AppPaths, PathsError};
-use dblit_core::schema::Schema;
+use dblit_core::store::Store;
 use tauri_specta::collect_commands;
 use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 
 pub use commands::{AppInfo, CommandError, ConfigSnapshot, OpenedDatabase};
+pub use session::Session;
 
 /// State shared by every command.
 pub struct AppState {
     pub paths: AppPaths,
     pub config: LoadedConfig,
+    pub store: Store,
     /// The open database, if any. Replacing it drops the previous connections.
-    pub session: RwLock<Option<Session>>,
-}
-
-pub struct Session {
-    pub db: FileDatabase,
-    /// Shared with analysis tasks, which run while the lock is released.
-    pub schema: Arc<Schema>,
+    pub session: RwLock<Option<Arc<Session>>>,
+    /// The query running now, so a new run or a cancel can stop it.
+    running: Mutex<Option<(u64, CancellationToken)>>,
+    run_ids: AtomicU64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +36,13 @@ pub enum StartupError {
     Paths(#[from] PathsError),
     #[error(transparent)]
     Logging(#[from] logging::LoggingError),
+    #[error("the app database could not start: {0}")]
+    Store(#[from] dblit_core::store::StoreError),
+    #[error("cannot create {path}: {source}")]
+    DataDir {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("the window could not start: {0}")]
     Tauri(#[from] tauri::Error),
 }
@@ -45,13 +54,24 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(collect_commands![
         commands::app_info,
         commands::get_config,
+        commands::current_database,
         commands::open_database,
+        commands::open_recent,
+        commands::recent_sources,
         commands::close_database,
         commands::analyze_query,
+        commands::format_query,
+        commands::run_query,
+        commands::cancel_query,
+        commands::query_history,
+        commands::save_table_position,
+        commands::reset_layout,
+        commands::decide_relation,
     ])
 }
 
-/// Starts the app.
+/// Starts the app. A database file given as the first argument opens right away, which is also
+/// what "Open with" from the file manager does.
 ///
 /// # Errors
 ///
@@ -68,13 +88,43 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
         tracing::warn!(%warning, "configuration value ignored");
     }
 
+    std::fs::create_dir_all(&paths.data_dir).map_err(|source| StartupError::DataDir {
+        path: paths.data_dir.clone(),
+        source,
+    })?;
+    let store_path = paths.data_dir.join("dblit.sqlite");
+    let store = tauri::async_runtime::block_on(async {
+        match Store::open(&store_path).await {
+            Ok(store) => Ok(store),
+            Err(error) => {
+                // A broken store must not keep the app from starting; this session simply
+                // forgets its layout and history.
+                tracing::error!(%error, path = %store_path.display(), "using a temporary app database");
+                Store::in_memory().await
+            }
+        }
+    })?;
+
+    let initial = std::env::args_os().nth(1).map(PathBuf::from);
+    let session = initial.and_then(|path| {
+        tauri::async_runtime::block_on(session::open(&store, &path))
+            .map(|(session, _)| Arc::new(session))
+            .map_err(
+                |error| tracing::warn!(%error, "the file given on the command line did not open"),
+            )
+            .ok()
+    });
+
     let builder = specta_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             paths,
             config: loaded,
-            session: RwLock::new(None),
+            store,
+            session: RwLock::new(session),
+            running: Mutex::new(None),
+            run_ids: AtomicU64::new(0),
         })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {

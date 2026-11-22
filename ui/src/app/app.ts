@@ -5,16 +5,19 @@ import {
   OnInit,
   effect,
   inject,
+  signal,
 } from '@angular/core';
 
 import { AppStore } from './core/app.store';
 import { SessionStore } from './core/session.store';
-import { QueryBox } from './features/query-box/query-box';
+import { HistoryList } from './features/results/history-list';
+import { ResultsTable } from './features/results/results-table';
 import { SchemaDiagram } from './features/schema-diagram/schema-diagram';
+import { SqlEditor } from './features/sql-editor/sql-editor';
 
 @Component({
   selector: 'app-root',
-  imports: [SchemaDiagram, QueryBox],
+  imports: [SchemaDiagram, SqlEditor, ResultsTable, HistoryList],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,6 +26,8 @@ export class App implements OnInit {
   protected readonly store = inject(AppStore);
   protected readonly session = inject(SessionStore);
   private readonly document = inject(DOCUMENT);
+
+  protected readonly tab = signal<'results' | 'history'>('results');
 
   constructor() {
     effect(() => {
@@ -35,9 +40,21 @@ export class App implements OnInit {
         root.setAttribute('data-theme', theme);
       }
     });
+
+    effect(() => {
+      // A finished run brings the results back into view.
+      if (this.session.running()) {
+        this.tab.set('results');
+      }
+    });
   }
 
   ngOnInit(): void {
     void this.store.load();
+    void this.session.restore();
+  }
+
+  protected fileName(path: string): string {
+    return path.split(/[\\/]/).pop() ?? path;
   }
 }

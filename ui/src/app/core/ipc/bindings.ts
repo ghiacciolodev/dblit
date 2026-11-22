@@ -9,18 +9,38 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigSnapshot_Serialize>("get_config", undefined, options),
+	/**  The database already open, for example from the command line or before a reload. */
+	currentDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize | null>("current_database", undefined, options),
 	/**
 	 *  Shows the native file picker and opens the chosen file read-only. Returns `None` when the
 	 *  user cancels. The picker runs here, not in the webview, so the interface never gets file
 	 *  system access: it only learns the path that was chosen.
 	 */
 	openDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize | null>("open_database", undefined, options),
+	/**
+	 *  Reopens a file from the recent list. Only paths the user once picked are accepted, so the
+	 *  webview cannot open arbitrary files by naming them.
+	 */
+	openRecent: (source: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("open_recent", { source }, options),
+	recentSources: (options?: InvokeOptions) => __TAURI_INVOKE<RecentSource[]>("recent_sources", undefined, options),
 	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
 	/**
-	 *  Finds the schema tables a query uses. Runs on the blocking pool because it is called on every
-	 *  keystroke and must not stall the async runtime.
+	 *  Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is
+	 *  called on every keystroke and must not stall the async runtime.
 	 */
 	analyzeQuery: (sql: string, options?: InvokeOptions) => __TAURI_INVOKE<QueryFootprint_Serialize>("analyze_query", { sql }, options),
+	formatQuery: (sql: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("format_query", { sql }, options),
+	/**
+	 *  Runs a query through the guard, read-only, with the configured row and time limits. A new
+	 *  run cancels the one still going.
+	 */
+	runQuery: (sql: string, options?: InvokeOptions) => __TAURI_INVOKE<QueryResult>("run_query", { sql }, options),
+	cancelQuery: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_query", undefined, options),
+	queryHistory: (options?: InvokeOptions) => __TAURI_INVOKE<HistoryEntry_Serialize[]>("query_history", undefined, options),
+	saveTablePosition: (position: TablePosition, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_table_position", { position }, options),
+	resetLayout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_layout", undefined, options),
+	/**  Confirms or rejects an inferred relation and returns the updated schema. */
+	decideRelation: (key: string, decision: Decision, options?: InvokeOptions) => __TAURI_INVOKE<Schema_Serialize>("decide_relation", { key, decision }, options),
 };
 
 /* Types */
@@ -36,11 +56,33 @@ export type AppPaths = {
 	log_dir: string,
 };
 
+/**  One value. Serialised untagged: `null`, `true`, `1.5` or `"text"`. */
+export type Cell = null | boolean | number | null | string;
+
+/**  What a column holds, so the table can align numbers and the chart can pick axes. */
+export type CellKind = "integer" | "real" | "decimal" | "boolean" | "text" | "date" | "time" | "timestamp" | "interval" | "blob" | "nested" | "unknown";
+
 export type Column = {
 	name: string,
 	/**  As declared. SQLite accepts any text here, so it is not normalised. */
 	data_type: string,
 	nullable: boolean,
+};
+
+export type ColumnRef = {
+	table_id: string,
+	column: string,
+};
+
+export type ColumnRole = "selected" | "filtered" | "joined" | "grouped" | "ordered" | "aggregated";
+
+/**  One occurrence of a schema column in the query. */
+export type ColumnUse = {
+	table_id: string,
+	/**  As spelled in the schema, so the diagram can match it exactly. */
+	column: string,
+	role: ColumnRole,
+	span: TextSpan,
 };
 
 /**
@@ -109,18 +151,24 @@ export type Config_Serialize = {
 	logging: Logging_Serialize,
 };
 
+export type Decision = "confirmed" | "rejected";
+
 export type Diagnostic = Diagnostic_Serialize | Diagnostic_Deserialize;
 
-export type DiagnosticKind = "unknown_table" | "syntax";
+export type DiagnosticKind = "unknown_table" | "unknown_column" | "ambiguous_column" | "unknown_alias" | 
+/**  A join on columns no declared or inferred relation connects: often a mistake. */
+"join_without_relation" | "syntax";
 
 export type Diagnostic_Deserialize = {
 	kind: DiagnosticKind,
+	severity: Severity,
 	message: string,
 	span?: TextSpan | null,
 };
 
 export type Diagnostic_Serialize = {
 	kind: DiagnosticKind,
+	severity: Severity,
 	message: string,
 	span: TextSpan | null,
 };
@@ -129,7 +177,7 @@ export type Dialect = "sqlite" | "duckdb";
 
 export type Effort = "low" | "medium" | "high";
 
-export type ErrorCode = "no_database" | "open_failed" | "introspection_failed" | "invalid_input" | "internal";
+export type ErrorCode = "no_database" | "open_failed" | "introspection_failed" | "invalid_input" | "not_allowed" | "query_refused" | "query_failed" | "cancelled" | "timeout" | "internal";
 
 /**  One threshold per dialect: Postgres and MySQL report plan costs in unrelated units. */
 export type ExplainCostThreshold = ExplainCostThreshold_Serialize | ExplainCostThreshold_Deserialize;
@@ -160,12 +208,59 @@ export type General_Serialize = {
 	theme: Theme,
 };
 
+export type HistoryEntry = HistoryEntry_Serialize | HistoryEntry_Deserialize;
+
+export type HistoryEntry_Deserialize = {
+	id: number | null,
+	sql: string,
+	ran_at: number | null,
+	elapsed_ms?: number | null,
+	row_count?: number | null,
+	error?: string | null,
+};
+
+export type HistoryEntry_Serialize = {
+	id: number | null,
+	sql: string,
+	ran_at: number | null,
+	elapsed_ms: number | null,
+	row_count: number | null,
+	error: string | null,
+};
+
 export type HttpUrl = string;
 
 export type Index = {
 	name: string,
 	unique: boolean,
 	columns: string[],
+};
+
+export type JoinKind = "inner" | "left" | "right" | "full" | "cross" | "other" | 
+/**  Written as a WHERE condition between tables listed with commas. */
+"implicit";
+
+/**  An equality between columns of two tables, in a JOIN condition, USING or WHERE. */
+export type JoinUse = JoinUse_Serialize | JoinUse_Deserialize;
+
+/**  An equality between columns of two tables, in a JOIN condition, USING or WHERE. */
+export type JoinUse_Deserialize = {
+	left: ColumnRef,
+	right: ColumnRef,
+	kind: JoinKind,
+	/**  Index into `Schema::relations` of the relation this join follows, if any. */
+	relation?: number | null,
+	span: TextSpan,
+};
+
+/**  An equality between columns of two tables, in a JOIN condition, USING or WHERE. */
+export type JoinUse_Serialize = {
+	left: ColumnRef,
+	right: ColumnRef,
+	kind: JoinKind,
+	/**  Index into `Schema::relations` of the relation this join follows, if any. */
+	relation: number | null,
+	span: TextSpan,
 };
 
 export type Language = "system" | "it" | "en";
@@ -235,17 +330,23 @@ export type OpenedDatabase = OpenedDatabase_Serialize | OpenedDatabase_Deseriali
 export type OpenedDatabase_Deserialize = {
 	/**  File name without folders, for the title bar. */
 	name: string,
-	path: string,
+	/**  The full path; also the key for the recent list. */
+	source: string,
 	kind: FileKind,
 	schema: Schema_Deserialize,
+	/**  Tables the user moved by hand; the rest come from the automatic layout. */
+	positions: TablePosition[],
 };
 
 export type OpenedDatabase_Serialize = {
 	/**  File name without folders, for the title bar. */
 	name: string,
-	path: string,
+	/**  The full path; also the key for the recent list. */
+	source: string,
 	kind: FileKind,
 	schema: Schema_Serialize,
+	/**  Tables the user moved by hand; the rest come from the automatic layout. */
+	positions: TablePosition[],
 };
 
 export type PositiveCost = number | null;
@@ -272,6 +373,8 @@ export type QueryFootprint = QueryFootprint_Serialize | QueryFootprint_Deseriali
 
 export type QueryFootprint_Deserialize = {
 	tables: TableUse_Deserialize[],
+	columns: ColumnUse[],
+	joins: JoinUse_Deserialize[],
 	diagnostics: Diagnostic_Deserialize[],
 	/**
 	 *  False when the query did not parse and the result comes from the token scan: the UI shows
@@ -282,6 +385,8 @@ export type QueryFootprint_Deserialize = {
 
 export type QueryFootprint_Serialize = {
 	tables: TableUse_Serialize[],
+	columns: ColumnUse[],
+	joins: JoinUse_Serialize[],
 	diagnostics: Diagnostic_Serialize[],
 	/**
 	 *  False when the query did not parse and the result comes from the token scan: the UI shows
@@ -290,16 +395,61 @@ export type QueryFootprint_Serialize = {
 	complete: boolean,
 };
 
+/**
+ *  Rows ready for the interface. Row-major arrays without keys: compact over IPC, and the
+ *  virtualised table reads rows one at a time anyway.
+ */
+export type QueryResult = {
+	columns: ResultColumn[],
+	rows: Cell[][],
+	/**  The query had more rows than the configured maximum; only the first ones are here. */
+	truncated: boolean,
+	elapsed_ms: number,
+};
+
+export type RecentSource = {
+	source: string,
+	kind: string,
+	opened_at: number | null,
+};
+
 /**  A link between columns of two tables. Composite keys keep their columns in matching order. */
-export type Relation = {
+export type Relation = Relation_Serialize | Relation_Deserialize;
+
+export type RelationSource = 
+/**  A foreign key in the database. */
+"declared" | 
+/**  Guessed from column names and types; drawn dashed until the user confirms it. */
+"inferred" | 
+/**  Inferred, then confirmed by the user. */
+"confirmed";
+
+/**  A link between columns of two tables. Composite keys keep their columns in matching order. */
+export type Relation_Deserialize = {
 	from_table: string,
 	from_columns: string[],
 	to_table: string,
 	to_columns: string[],
 	source: RelationSource,
+	/**  For inferred relations, how sure the heuristic is, from 0 to 100. */
+	confidence?: number | null,
 };
 
-export type RelationSource = "declared";
+/**  A link between columns of two tables. Composite keys keep their columns in matching order. */
+export type Relation_Serialize = {
+	from_table: string,
+	from_columns: string[],
+	to_table: string,
+	to_columns: string[],
+	source: RelationSource,
+	/**  For inferred relations, how sure the heuristic is, from 0 to 100. */
+	confidence: number | null,
+};
+
+export type ResultColumn = {
+	name: string,
+	kind: CellKind,
+};
 
 export type SampleRowsPolicy = "always" | "ask" | "never";
 
@@ -308,18 +458,26 @@ export type Schema = Schema_Serialize | Schema_Deserialize;
 export type Schema_Deserialize = {
 	dialect: Dialect,
 	tables: Table_Deserialize[],
-	relations: Relation[],
+	relations: Relation_Deserialize[],
 };
 
 export type Schema_Serialize = {
 	dialect: Dialect,
 	tables: Table_Serialize[],
-	relations: Relation[],
+	relations: Relation_Serialize[],
 };
+
+export type Severity = "error" | "warning";
 
 export type Table = Table_Serialize | Table_Deserialize;
 
 export type TableKind = "table" | "view";
+
+export type TablePosition = {
+	table_id: string,
+	x: number | null,
+	y: number | null,
+};
 
 export type TableUse = TableUse_Serialize | TableUse_Deserialize;
 
@@ -330,6 +488,7 @@ export type TableUse_Deserialize = {
 	table_id?: string | null,
 	/**  The name as written in the query. */
 	name: string,
+	alias?: string | null,
 	kind: TableUseKind,
 	span: TextSpan,
 };
@@ -339,6 +498,7 @@ export type TableUse_Serialize = {
 	table_id: string | null,
 	/**  The name as written in the query. */
 	name: string,
+	alias: string | null,
 	kind: TableUseKind,
 	span: TextSpan,
 };

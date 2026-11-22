@@ -1,0 +1,93 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.note,
+.summary {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.summary {
+  display: flex;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.error {
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.warn {
+  color: var(--warning);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+/* Horizontal scrolling happens here, vertical in the viewport, so the header stays in place. */
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 100%;
+}
+
+.viewport {
+  flex: 1;
+  min-height: 0;
+}
+
+.row {
+  display: flex;
+  height: 26px;
+  border-bottom: 1px solid var(--border);
+}
+
+.head {
+  flex: none;
+  font-weight: 600;
+  background: var(--surface-2);
+}
+
+.cell {
+  flex: none;
+  box-sizing: border-box;
+  padding: 0 0.5rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 26px;
+  font:
+    12px/26px ui-monospace,
+    'Cascadia Code',
+    Menlo,
+    monospace;
+  border-right: 1px solid var(--border);
+}
+
+.head .cell {
+  font-family: system-ui, sans-serif;
+}
+
+.num {
+  text-align: right;
+}
+
+.null {
+  color: var(--text-muted);
+  font-style: italic;
+}

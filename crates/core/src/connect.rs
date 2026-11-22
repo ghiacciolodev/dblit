@@ -56,8 +56,14 @@ pub enum OpenError {
 
 pub(crate) enum Engine {
     Sqlite(SqlitePool),
+    Duckdb(DuckdbHandle),
+}
+
+pub(crate) struct DuckdbHandle {
     // duckdb::Connection is not Sync; one connection behind a mutex is enough for a local file.
-    Duckdb(Arc<Mutex<duckdb::Connection>>),
+    pub(crate) conn: Arc<Mutex<duckdb::Connection>>,
+    /// Taken at open time: interrupting must not wait for the mutex the running query holds.
+    pub(crate) interrupt: Arc<duckdb::InterruptHandle>,
 }
 
 /// An open database file. Dropping it closes the connections.
@@ -92,7 +98,11 @@ impl FileDatabase {
                 let conn = tokio::task::spawn_blocking(move || open_duckdb(&owned))
                     .await
                     .map_err(|_| OpenError::Interrupted)??;
-                Engine::Duckdb(Arc::new(Mutex::new(conn)))
+                let interrupt = conn.interrupt_handle();
+                Engine::Duckdb(DuckdbHandle {
+                    conn: Arc::new(Mutex::new(conn)),
+                    interrupt,
+                })
             }
         };
         Ok(Self {
@@ -195,7 +205,7 @@ mod tests {
 
         let db = FileDatabase::open(&path).await.unwrap();
         assert_eq!(db.kind(), FileKind::Duckdb);
-        let Engine::Duckdb(conn) = db.engine() else {
+        let Engine::Duckdb(DuckdbHandle { conn, .. }) = db.engine() else {
             panic!("expected DuckDB")
         };
         let conn = conn.lock().unwrap();

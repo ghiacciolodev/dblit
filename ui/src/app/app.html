@@ -1,7 +1,8 @@
 <header class="bar">
   <h1 class="brand">dblit</h1>
   @if (session.database(); as db) {
-    <span class="db" [title]="db.path">{{ db.name }}</span>
+    <span class="db" [title]="db.source">{{ db.name }}</span>
+    <span class="kind">{{ db.kind }}</span>
     <button
       type="button"
       (click)="session.open()"
@@ -49,18 +50,43 @@
 @if (session.error(); as error) {
   <section class="panel panel-error" role="alert">
     <p>{{ error }}</p>
+    <button type="button" (click)="session.error.set(null)" i18n="@@app.dismiss">Dismiss</button>
   </section>
 }
 
-@if (session.schema(); as schema) {
+@if (session.schema()) {
   <main class="workspace">
-    <app-schema-diagram
-      class="diagram"
-      [schema]="schema"
-      [highlighted]="session.highlighted()"
-      [partial]="session.partial()"
-    />
-    <app-query-box />
+    <app-schema-diagram class="diagram" />
+    <div class="bottom">
+      <app-sql-editor class="editor" />
+      <section class="output">
+        <div class="tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="tab() === 'results'"
+            (click)="tab.set('results')"
+            i18n="@@app.tab.results"
+          >
+            Results
+          </button>
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="tab() === 'history'"
+            (click)="tab.set('history')"
+            i18n="@@app.tab.history"
+          >
+            History
+          </button>
+        </div>
+        @if (tab() === 'results') {
+          <app-results-table role="tabpanel" />
+        } @else {
+          <app-history-list role="tabpanel" />
+        }
+      </section>
+    </div>
   </main>
 } @else {
   <main class="empty">
@@ -75,5 +101,24 @@
     >
       Open file...
     </button>
+    @if (session.recent().length > 0) {
+      <h3 i18n="@@app.recent">Recent</h3>
+      <ul class="recent">
+        @for (item of session.recent(); track item.source) {
+          <li>
+            <button
+              type="button"
+              class="link"
+              [title]="item.source"
+              [disabled]="session.opening()"
+              (click)="session.openRecent(item.source)"
+            >
+              {{ fileName(item.source) }}
+            </button>
+            <span class="muted">{{ item.kind }}</span>
+          </li>
+        }
+      </ul>
+    }
   </main>
 }

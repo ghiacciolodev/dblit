@@ -1,16 +1,29 @@
 use std::path::Path;
 
+/// Commands the webview may call; must match the list in `specta_builder()`.
+const COMMANDS: &[&str] = &[
+    "app_info",
+    "get_config",
+    "current_database",
+    "open_database",
+    "open_recent",
+    "recent_sources",
+    "close_database",
+    "analyze_query",
+    "format_query",
+    "run_query",
+    "cancel_query",
+    "query_history",
+    "save_table_position",
+    "reset_layout",
+    "decide_relation",
+];
+
 fn main() {
     // Listing the commands makes Tauri generate one permission per command. The webview can then
     // call only what `capabilities/main.json` grants, instead of every registered command.
-    let mut attributes =
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
-            "app_info",
-            "get_config",
-            "open_database",
-            "close_database",
-            "analyze_query",
-        ]));
+    let mut attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
 
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");

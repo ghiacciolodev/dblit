@@ -1,0 +1,80 @@
+@if (session.running()) {
+  <p class="note" i18n="@@results.running">Running...</p>
+} @else if (session.runError(); as error) {
+  <div class="note error" role="alert">
+    @switch (error.code) {
+      @case ('query_refused') {
+        <strong i18n="@@results.refused">Not run:</strong>
+      }
+      @case ('cancelled') {
+        <strong i18n="@@results.cancelled">Stopped:</strong>
+      }
+      @case ('timeout') {
+        <strong i18n="@@results.timeout">Too slow:</strong>
+      }
+      @default {
+        <strong i18n="@@results.failed">Error:</strong>
+      }
+    }
+    {{ error.message }}
+  </div>
+} @else if (result(); as r) {
+  <p class="summary" aria-live="polite">
+    <span i18n="@@results.rows">{r.rows.length, plural,
+      =1 {1 row}
+      other {{{ r.rows.length }} rows}
+    }</span>
+    @if (r.truncated) {
+      <span class="warn" i18n="@@results.truncated"
+        >(more rows exist; only the first ones are shown)</span
+      >
+    }
+    <span class="muted">{{ r.elapsed_ms }} ms</span>
+  </p>
+
+  <div
+    class="scroller"
+    role="grid"
+    [attr.aria-rowcount]="r.rows.length + 1"
+    [attr.aria-colcount]="r.columns.length"
+  >
+    <div class="sheet" [style.width.px]="totalWidth()">
+      <div class="row head" role="row">
+        @for (column of r.columns; track $index) {
+          <div
+            class="cell"
+            role="columnheader"
+            [style.width.px]="widths()[$index]"
+            [class.num]="numeric()[$index]"
+            [title]="column.kind"
+          >
+            {{ column.name }}
+          </div>
+        }
+      </div>
+      <cdk-virtual-scroll-viewport class="viewport" [itemSize]="rowHeight">
+        <div
+          *cdkVirtualFor="let row of r.rows; let i = index"
+          class="row"
+          role="row"
+          [attr.aria-rowindex]="i + 2"
+        >
+          @for (cell of row; track $index) {
+            <div
+              class="cell"
+              role="gridcell"
+              [style.width.px]="widths()[$index]"
+              [class.num]="numeric()[$index]"
+              [class.null]="cell === null"
+              [title]="text(cell)"
+            >
+              {{ text(cell) }}
+            </div>
+          }
+        </div>
+      </cdk-virtual-scroll-viewport>
+    </div>
+  </div>
+} @else {
+  <p class="note muted" i18n="@@results.empty">Run a query to see its rows here (Ctrl+Enter).</p>
+}

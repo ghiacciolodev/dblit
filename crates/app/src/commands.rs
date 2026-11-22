@@ -1,21 +1,36 @@
 //! Commands exposed to the webview. Each one is listed in `build.rs` and allowed in
 //! `capabilities/main.json`; anything else is rejected by Tauri before it reaches Rust code.
+//!
+//! Every argument comes from the webview and is validated here: lengths, existing ids, finite
+//! numbers, paths the user chose before.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use dblit_core::analyze::{self, QueryFootprint};
 use dblit_core::config::{Config, ConfigWarning};
-use dblit_core::connect::{FileDatabase, FileKind, OpenError};
+use dblit_core::connect::{FileKind, OpenError};
+use dblit_core::exec::{self, ExecError, QueryResult};
+use dblit_core::guard::{GuardContext, GuardError, guard};
 use dblit_core::paths::AppPaths;
-use dblit_core::schema::{self, IntrospectError, Schema};
+use dblit_core::schema::{IntrospectError, RelationSource, Schema};
+use dblit_core::store::{Decision, HistoryEntry, Outcome, RecentSource, TablePosition};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
+use tokio_util::sync::CancellationToken;
 
-use crate::{AppState, Session};
+use crate::AppState;
+use crate::session::{self, Session};
 
 /// Analysis runs on every keystroke; anything this long is a paste accident, not a query.
 const MAX_QUERY_LEN: usize = 1_000_000;
+const MAX_PATH_LEN: usize = 4096;
+/// Diagram coordinates beyond this are a bug or a hostile caller, not a layout.
+const MAX_COORDINATE: f64 = 10_000_000.0;
+const RECENT_LIMIT: u32 = 12;
+const HISTORY_LIMIT: u32 = 100;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct AppInfo {
@@ -33,9 +48,12 @@ pub struct ConfigSnapshot {
 pub struct OpenedDatabase {
     /// File name without folders, for the title bar.
     pub name: String,
-    pub path: String,
+    /// The full path; also the key for the recent list.
+    pub source: String,
     pub kind: FileKind,
     pub schema: Schema,
+    /// Tables the user moved by hand; the rest come from the automatic layout.
+    pub positions: Vec<TablePosition>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, specta::Type)]
@@ -45,6 +63,11 @@ pub enum ErrorCode {
     OpenFailed,
     IntrospectionFailed,
     InvalidInput,
+    NotAllowed,
+    QueryRefused,
+    QueryFailed,
+    Cancelled,
+    Timeout,
     Internal,
 }
 
@@ -58,7 +81,7 @@ pub struct CommandError {
 }
 
 impl CommandError {
-    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -76,6 +99,54 @@ impl From<IntrospectError> for CommandError {
     fn from(error: IntrospectError) -> Self {
         Self::new(ErrorCode::IntrospectionFailed, error.to_string())
     }
+}
+
+impl From<GuardError> for CommandError {
+    fn from(error: GuardError) -> Self {
+        Self::new(ErrorCode::QueryRefused, error.to_string())
+    }
+}
+
+impl From<ExecError> for CommandError {
+    fn from(error: ExecError) -> Self {
+        let code = match error {
+            ExecError::Cancelled => ErrorCode::Cancelled,
+            ExecError::Timeout(_) => ErrorCode::Timeout,
+            _ => ErrorCode::QueryFailed,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<dblit_core::store::StoreError> for CommandError {
+    fn from(error: dblit_core::store::StoreError) -> Self {
+        Self::new(ErrorCode::Internal, error.to_string())
+    }
+}
+
+async fn current(state: &AppState) -> Result<Arc<Session>, CommandError> {
+    state
+        .session
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| CommandError::new(ErrorCode::NoDatabase, "no database is open"))
+}
+
+fn check_query(sql: &str) -> Result<(), CommandError> {
+    if sql.len() > MAX_QUERY_LEN {
+        Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "the query is too long",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+async fn install(state: &AppState, session: Session) {
+    state.cancel_running();
+    *state.session.write().await = Some(Arc::new(session));
 }
 
 #[tauri::command]
@@ -96,6 +167,28 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigSnapshot {
         config: state.config.config.clone(),
         warnings: state.config.warnings.clone(),
     }
+}
+
+/// The database already open, for example from the command line or before a reload.
+#[tauri::command]
+#[specta::specta]
+pub async fn current_database(
+    state: State<'_, AppState>,
+) -> Result<Option<OpenedDatabase>, CommandError> {
+    let Some(session) = state.session.read().await.clone() else {
+        return Ok(None);
+    };
+    let positions = state.store.positions(&session.source).await?;
+    Ok(Some(OpenedDatabase {
+        name: PathBuf::from(&session.source).file_name().map_or_else(
+            || session.source.clone(),
+            |n| n.to_string_lossy().into_owned(),
+        ),
+        source: session.source.clone(),
+        kind: session.db.kind(),
+        schema: (*session.schema()?).clone(),
+        positions,
+    }))
 }
 
 /// Shows the native file picker and opens the chosen file read-only. Returns `None` when the
@@ -126,55 +219,248 @@ pub async fn open_database(
     let path = picked
         .into_path()
         .map_err(|e| CommandError::new(ErrorCode::OpenFailed, e.to_string()))?;
-
-    tracing::info!(path = %path.display(), "opening database file");
-    let db = FileDatabase::open(&path).await?;
-    let schema = Arc::new(schema::introspect(&db).await?);
-    tracing::info!(tables = schema.tables.len(), "schema loaded");
-
-    let opened = OpenedDatabase {
-        name: path.file_name().map_or_else(
-            || path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        ),
-        path: path.display().to_string(),
-        kind: db.kind(),
-        schema: (*schema).clone(),
-    };
-    *state.session.write().await = Some(Session { db, schema });
+    let (session, opened) = session::open(&state.store, &path).await?;
+    install(&state, session).await;
     Ok(Some(opened))
+}
+
+/// Reopens a file from the recent list. Only paths the user once picked are accepted, so the
+/// webview cannot open arbitrary files by naming them.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_recent(
+    source: String,
+    state: State<'_, AppState>,
+) -> Result<OpenedDatabase, CommandError> {
+    if source.len() > MAX_PATH_LEN || !state.store.is_recent(&source).await? {
+        return Err(CommandError::new(
+            ErrorCode::NotAllowed,
+            "this file is not in the recent list",
+        ));
+    }
+    let (session, opened) = session::open(&state.store, &PathBuf::from(source)).await?;
+    install(&state, session).await;
+    Ok(opened)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recent_sources(state: State<'_, AppState>) -> Result<Vec<RecentSource>, CommandError> {
+    Ok(state.store.recent(RECENT_LIMIT).await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn close_database(state: State<'_, AppState>) -> Result<(), CommandError> {
+    state.cancel_running();
     *state.session.write().await = None;
     Ok(())
 }
 
-/// Finds the schema tables a query uses. Runs on the blocking pool because it is called on every
-/// keystroke and must not stall the async runtime.
+/// Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is
+/// called on every keystroke and must not stall the async runtime.
 #[tauri::command]
 #[specta::specta]
 pub async fn analyze_query(
     sql: String,
     state: State<'_, AppState>,
 ) -> Result<QueryFootprint, CommandError> {
-    if sql.len() > MAX_QUERY_LEN {
-        return Err(CommandError::new(
-            ErrorCode::InvalidInput,
-            "the query is too long to analyse",
-        ));
-    }
-    let schema = state
-        .session
-        .read()
-        .await
-        .as_ref()
-        .map(|session| Arc::clone(&session.schema))
-        .ok_or_else(|| CommandError::new(ErrorCode::NoDatabase, "no database is open"))?;
-
+    check_query(&sql)?;
+    let schema = current(&state).await?.schema()?;
     tokio::task::spawn_blocking(move || analyze::analyze(&sql, &schema))
         .await
         .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn format_query(sql: String, state: State<'_, AppState>) -> Result<String, CommandError> {
+    check_query(&sql)?;
+    let dialect = current(&state).await?.db.kind().dialect();
+    analyze::format(&sql, dialect)
+        .map_err(|message| CommandError::new(ErrorCode::QueryRefused, message))
+}
+
+/// Runs a query through the guard, read-only, with the configured row and time limits. A new
+/// run cancels the one still going.
+#[tauri::command]
+#[specta::specta]
+pub async fn run_query(
+    sql: String,
+    state: State<'_, AppState>,
+) -> Result<QueryResult, CommandError> {
+    check_query(&sql)?;
+    let session = current(&state).await?;
+    let limits = &state.config.config.limits;
+
+    let guarded = match guard(
+        &sql,
+        &GuardContext {
+            dialect: session.db.kind().dialect(),
+            max_rows: limits.max_rows.get(),
+        },
+    ) {
+        Ok(guarded) => guarded,
+        Err(error) => {
+            remember(&state, &session, &sql, &Outcome::Failed(error.to_string())).await;
+            return Err(error.into());
+        }
+    };
+
+    let (run_id, token) = state.start_run();
+    let timeout = Duration::from_millis(u64::from(limits.statement_timeout_ms.get()));
+    // The SQL itself is logged only at debug level: it can contain data.
+    tracing::debug!(sql = guarded.sql(), "running query");
+    let outcome = exec::run(&session.db, &guarded, timeout, &token).await;
+    state.finish_run(run_id);
+
+    match outcome {
+        Ok(result) => {
+            let count = u32::try_from(result.rows.len()).unwrap_or(u32::MAX);
+            tracing::info!(
+                rows = count,
+                elapsed_ms = result.elapsed_ms,
+                "query finished"
+            );
+            remember(
+                &state,
+                &session,
+                &sql,
+                &Outcome::Rows {
+                    count,
+                    elapsed_ms: result.elapsed_ms,
+                },
+            )
+            .await;
+            Ok(result)
+        }
+        Err(error) => {
+            tracing::info!(%error, "query failed");
+            remember(&state, &session, &sql, &Outcome::Failed(error.to_string())).await;
+            Err(error.into())
+        }
+    }
+}
+
+async fn remember(state: &AppState, session: &Session, sql: &str, outcome: &Outcome) {
+    if let Err(error) = state.store.add_history(&session.source, sql, outcome).await {
+        tracing::warn!(%error, "the query history could not be updated");
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands state over by value.
+pub fn cancel_query(state: State<'_, AppState>) {
+    state.cancel_running();
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn query_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, CommandError> {
+    let session = current(&state).await?;
+    Ok(state.store.history(&session.source, HISTORY_LIMIT).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_table_position(
+    position: TablePosition,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    let session = current(&state).await?;
+    let valid = |v: f64| v.is_finite() && v.abs() < MAX_COORDINATE;
+    if !valid(position.x)
+        || !valid(position.y)
+        || session.schema()?.table(&position.table_id).is_none()
+    {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "invalid table position",
+        ));
+    }
+    Ok(state
+        .store
+        .save_position(&session.source, &position)
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_layout(state: State<'_, AppState>) -> Result<(), CommandError> {
+    let session = current(&state).await?;
+    Ok(state.store.clear_positions(&session.source).await?)
+}
+
+/// Confirms or rejects an inferred relation and returns the updated schema.
+#[tauri::command]
+#[specta::specta]
+pub async fn decide_relation(
+    key: String,
+    decision: Decision,
+    state: State<'_, AppState>,
+) -> Result<Schema, CommandError> {
+    let session = current(&state).await?;
+    let schema = session.schema()?;
+    let known = schema.relations.iter().any(|r| {
+        matches!(
+            r.source,
+            RelationSource::Inferred | RelationSource::Confirmed
+        ) && r.key() == key
+    });
+    if !known {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "no inferred relation with this key",
+        ));
+    }
+    state
+        .store
+        .decide_relation(&session.source, &key, decision)
+        .await?;
+    let updated = session::load_schema(&state.store, &session.db, &session.source).await?;
+    session.set_schema(updated.clone())?;
+    Ok(updated)
+}
+
+impl AppState {
+    fn start_run(&self) -> (u64, CancellationToken) {
+        let token = CancellationToken::new();
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, previous)) = running.take() {
+            previous.cancel();
+        }
+        let id = self.next_run_id();
+        *running = Some((id, token.clone()));
+        (id, token)
+    }
+
+    fn finish_run(&self, id: u64) {
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running.as_ref().is_some_and(|(current, _)| *current == id) {
+            *running = None;
+        }
+    }
+
+    pub(crate) fn cancel_running(&self) {
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, token)) = running.take() {
+            token.cancel();
+        }
+    }
+
+    fn next_run_id(&self) -> u64 {
+        self.run_ids
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
+    }
 }

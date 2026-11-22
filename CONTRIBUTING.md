@@ -19,6 +19,14 @@ Run `just` to list them. The ones you need most:
 - `just ci`: formatting, lints and tests, exactly as CI runs them.
 - `just bindings`: regenerate the TypeScript bindings after changing a Tauri command or a type it
   uses. CI fails if they are stale.
+- `just seed`: regenerate the sample databases in `samples/`.
+
+## Disk space
+
+DuckDB is compiled from source, and each build of it takes about 3 GB in `target/`. Cargo keeps
+old builds when dependencies or features change, so the folder grows over time. `just doctor`
+shows its size and suggests `just clean` above 15 GB; after cleaning, the next build takes about
+five minutes.
 
 ## Calling Rust from the interface
 

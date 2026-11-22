@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recent-sources"
+description = "Enables the recent_sources command without any pre-configured scope."
+commands.allow = ["recent_sources"]
+
+[[permission]]
+identifier = "deny-recent-sources"
+description = "Denies the recent_sources command without any pre-configured scope."
+commands.deny = ["recent_sources"]

@@ -7,6 +7,7 @@
 .frame {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   outline: none;
 }
 
@@ -22,10 +23,6 @@
   user-select: none;
 }
 
-.canvas:active {
-  cursor: grabbing;
-}
-
 .box {
   fill: var(--surface);
   stroke: var(--border);
@@ -33,6 +30,7 @@
 
 .head {
   fill: var(--surface-2);
+  cursor: move;
 }
 
 .view .box {
@@ -44,6 +42,11 @@
   font:
     600 13px system-ui,
     sans-serif;
+  cursor: move;
+}
+
+[data-detail='names'] .title {
+  font-size: 22px;
 }
 
 .col,
@@ -57,10 +60,20 @@
 
 .col {
   fill: var(--text);
+  cursor: pointer;
+}
+
+.col:hover {
+  text-decoration: underline;
 }
 
 .col.key {
   font-weight: 700;
+}
+
+.marks {
+  fill: var(--accent);
+  font-family: system-ui, sans-serif;
 }
 
 .type {
@@ -68,7 +81,21 @@
   text-anchor: end;
 }
 
+.used {
+  fill: var(--accent-soft);
+}
+
 .edge {
+  cursor: pointer;
+}
+
+.edge-hitbox {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+}
+
+.edge-line {
   fill: none;
   stroke: var(--text-muted);
   stroke-width: 1.25;
@@ -78,10 +105,13 @@
   fill: var(--text-muted);
 }
 
+.edge.inferred .edge-line {
+  stroke-dasharray: 6 4;
+}
+
 /* With a query in progress, what it does not use steps back. */
 .has-hit .table:not(.hit),
-.has-hit .edge:not(.hit),
-.has-hit .edge-end:not(.hit) {
+.has-hit .edge:not(.hit, .joined) {
   opacity: 0.3;
 }
 
@@ -90,24 +120,120 @@
   stroke-width: 2;
 }
 
-.edge.hit {
+.table.selected .box {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.edge.hit .edge-line,
+.edge.joined .edge-line {
   stroke: var(--accent);
   stroke-width: 2;
 }
 
-.edge-end.hit {
+.edge.hit .edge-end,
+.edge.joined .edge-end {
   fill: var(--accent);
 }
 
-.partial .table.hit .box,
-.partial .edge.hit {
+/* The join the query actually makes moves, so it stands out from relations merely nearby. */
+.edge.joined .edge-line {
+  stroke-dasharray: 8 4;
+  animation: flow 0.8s linear infinite;
+}
+
+.edge.selected .edge-line {
+  stroke-width: 3;
+}
+
+.loose {
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+
+.partial .table.hit .box {
   stroke-dasharray: 5 3;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge.joined .edge-line {
+    animation: none;
+  }
 }
 
 .controls {
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
+  display: flex;
+  gap: 0.375rem;
+}
+
+.focus {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.focus .label {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.focus [aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.panel {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 13rem);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.actions {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.muted {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.minimap {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.mini-table {
+  fill: var(--surface-2);
+}
+
+.mini-view {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
 }
 
 .status {

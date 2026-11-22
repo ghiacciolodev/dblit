@@ -1,0 +1,41 @@
+<div class="toolbar">
+  @if (session.running()) {
+    <button type="button" (click)="session.cancel()" i18n="@@editor.cancel">Stop</button>
+  } @else {
+    <button
+      type="button"
+      class="primary"
+      (click)="session.run()"
+      [disabled]="!session.query().trim()"
+      title="Ctrl+Enter"
+      i18n-title="@@editor.runShortcut"
+      i18n="@@editor.run"
+    >
+      Run
+    </button>
+  }
+  <button type="button" (click)="session.format()" title="Shift+Alt+F" i18n="@@editor.format">
+    Format
+  </button>
+
+  <span class="status" aria-live="polite">
+    @if (session.partial()) {
+      <span class="muted" i18n="@@editor.partial">incomplete query</span>
+    }
+    @if (problems() > 0) {
+      <span class="problem" i18n="@@editor.problems">{problems(), plural,
+        =1 {1 problem}
+        other {{{ problems() }} problems}
+      }</span>
+    }
+  </span>
+</div>
+
+<div #host class="host"></div>
+
+@if (syntax(); as s) {
+  <details class="syntax">
+    <summary i18n="@@editor.syntax">The query does not parse yet</summary>
+    <code>{{ s.message }}</code>
+  </details>
+}

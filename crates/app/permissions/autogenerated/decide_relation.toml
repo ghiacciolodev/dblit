@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decide-relation"
+description = "Enables the decide_relation command without any pre-configured scope."
+commands.allow = ["decide_relation"]
+
+[[permission]]
+identifier = "deny-decide-relation"
+description = "Denies the decide_relation command without any pre-configured scope."
+commands.deny = ["decide_relation"]

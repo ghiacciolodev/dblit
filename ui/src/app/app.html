@@ -1,0 +1,59 @@
+<header class="bar">
+  <h1 class="brand">dblit</h1>
+  @if (store.info(); as info) {
+    <span class="version" i18n="@@app.version">version {{ info.version }}</span>
+  }
+</header>
+
+<main class="content">
+  @if (store.loadError(); as error) {
+    <section class="panel panel-error" role="alert">
+      <h2 i18n="@@app.loadError.title">The backend did not respond</h2>
+      <p i18n="@@app.loadError.body">
+        The interface works only inside the desktop app. Start it with <code>just dev</code>.
+      </p>
+      <pre>{{ error }}</pre>
+    </section>
+  }
+
+  @if (store.warnings().length > 0) {
+    <section class="panel panel-warning" aria-labelledby="warnings-title">
+      <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
+      <p i18n="@@app.warnings.body">These keys kept their default value.</p>
+      <ul class="warnings">
+        @for (warning of store.warnings(); track $index) {
+          <li>
+            @if (warning.key) {
+              <code>{{ warning.key }}</code>
+            }
+            @if (warning.value !== null) {
+              = <code>{{ warning.value }}</code>
+            }
+            <span class="reason">{{ warning.reason }}</span>
+            <span class="source">{{ warning.source }}</span>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (store.info(); as info) {
+    <section class="panel" aria-labelledby="paths-title">
+      <h2 id="paths-title" i18n="@@app.paths.title">Files</h2>
+      <dl class="paths">
+        <dt i18n="@@app.paths.config">Configuration</dt>
+        <dd>
+          <code>{{ info.paths.config_file }}</code>
+        </dd>
+        <dt i18n="@@app.paths.data">Data</dt>
+        <dd>
+          <code>{{ info.paths.data_dir }}</code>
+        </dd>
+        <dt i18n="@@app.paths.logs">Logs</dt>
+        <dd>
+          <code>{{ info.paths.log_dir }}</code>
+        </dd>
+      </dl>
+    </section>
+  }
+</main>

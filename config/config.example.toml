@@ -1,0 +1,41 @@
+# dblit configuration. Every value below is the built-in default: delete what you do not change.
+#
+# Location: %APPDATA%\dblit\config.toml (Windows), ~/Library/Application Support/dblit/config.toml
+# (macOS), $XDG_CONFIG_HOME/dblit/config.toml (Linux).
+# Any key can be overridden with an environment variable: DBLIT_ plus the key path in upper case
+# with "__" between levels, for example DBLIT_LIMITS__MAX_ROWS=500.
+#
+# Passwords and API keys never go here: they live in the system keychain.
+
+version = 1
+
+[general]
+language = "system"          # system | it | en
+theme = "system"             # system | light | dark
+
+[llm]
+provider = "anthropic"       # anthropic | ollama
+model = "claude-opus-5-5"
+effort = "medium"            # low | medium | high
+# Schema descriptions are generated in bulk, so a cheaper model is the default.
+describe_model = "claude-haiku-5-5"
+ollama_url = "http://127.0.0.1:11434"
+ollama_model = ""            # empty until you pick a local model
+
+[limits]
+max_rows = 1000              # rows returned to the UI per query
+statement_timeout_ms = 15000
+max_agent_steps = 8
+
+# Queries whose EXPLAIN cost exceeds the threshold ask for confirmation first.
+# One value per dialect, because Postgres and MySQL cost units are not comparable.
+[limits.explain_cost_threshold]
+postgres = 100000
+mysql = 100000
+
+[privacy]
+sample_rows_to_model = "ask" # always | ask | never (default for new connections)
+max_result_rows_to_model = 50
+
+[logging]
+level = "info"               # tracing filter, e.g. "info,dblit_core::agent=debug"; DBLIT_LOG wins

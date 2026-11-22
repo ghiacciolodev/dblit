@@ -1,0 +1,27 @@
+[package]
+name = "dblit-core"
+description = "dblit core logic, independent of the desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Only the desktop app needs TypeScript types; the CLI builds without specta.
+specta = ["dep:specta"]
+
+[dependencies]
+directories.workspace = true
+figment.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+specta = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+figment = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

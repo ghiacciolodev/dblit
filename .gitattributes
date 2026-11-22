@@ -1,0 +1,14 @@
+* text=auto
+
+# Container init scripts break with CRLF line endings, which a Windows checkout would otherwise
+# produce.
+*.sh text eol=lf
+*.sql text eol=lf
+/dev/** text eol=lf
+
+# Compared byte for byte against a fresh export in CI.
+/ui/src/app/core/ipc/bindings.ts text eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary

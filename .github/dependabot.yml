@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Tauri crates must move together or the build breaks on mismatched versions.
+      tauri:
+        patterns: ["tauri", "tauri-*"]
+    ignore:
+      # Pinned on purpose to an exact release candidate; upgraded by hand with `just bindings`.
+      - dependency-name: specta
+      - dependency-name: specta-typescript
+      - dependency-name: tauri-specta
+
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+    groups:
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*", "angular-eslint", "@angular-eslint/*"]
+      tauri:
+        patterns: ["@tauri-apps/*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

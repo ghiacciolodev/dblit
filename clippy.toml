@@ -1,0 +1,4 @@
+# Tests are allowed to fail loudly: a panic there is a failed assertion, not a crash for the user.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

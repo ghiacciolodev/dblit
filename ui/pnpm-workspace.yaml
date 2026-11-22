@@ -1,0 +1,7 @@
+# Install scripts are opt-in. esbuild only verifies its platform binary; the others compile
+# optional native caches that the Angular build works without.
+allowBuilds:
+  esbuild: true
+  '@parcel/watcher': false
+  lmdb: false
+  msgpackr-extract: false

@@ -1,0 +1,26 @@
+[package]
+name = "dblit-cli"
+description = "dblit from the terminal: configuration, introspection and evaluation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dblit-cli"
+path = "src/main.rs"
+
+[features]
+# Reading .env is a development convenience; release builds must not pick up a stray file.
+dev-env = ["dep:dotenvy"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dblit-core.workspace = true
+dotenvy = { workspace = true, optional = true }
+toml.workspace = true
+
+[lints]
+workspace = true

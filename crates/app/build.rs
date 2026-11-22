@@ -1,0 +1,28 @@
+use std::path::Path;
+
+fn main() {
+    // Listing the commands makes Tauri generate one permission per command. The webview can then
+    // call only what `capabilities/main.json` grants, instead of every registered command.
+    let mut attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(&["app_info", "get_config"]));
+
+    let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if windows_msvc {
+        // Tauri embeds its manifest only into the app binary, so test binaries start without
+        // Common Controls 6 and die with STATUS_ENTRYPOINT_NOT_FOUND. Linking the manifest
+        // ourselves covers every target, tests included.
+        attributes = attributes
+            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest());
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("windows-app-manifest.xml");
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        println!("cargo:rustc-link-arg=/WX");
+    }
+
+    if let Err(error) = tauri_build::try_build(attributes) {
+        eprintln!("tauri build script failed: {error:#}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,51 @@
+# cargo-deny: which licences, sources and advisories the dependency tree may contain.
+
+[graph]
+# Check every platform the app ships on, not only the one running the check.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# Permissive licences only: the app is MIT and must stay redistributable as such.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+    # File-level copyleft, allowed because it does not extend to the rest of the app.
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Tauri pulls several versions of windows-sys and friends; failing on that would block every
+# update, so duplicates are reported without breaking the build.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

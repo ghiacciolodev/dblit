@@ -14,6 +14,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental data only helps repeated local builds; in CI it costs gigabytes of disk.
+  CARGO_INCREMENTAL: 0
 
 jobs:
   check:
@@ -28,6 +30,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The Linux runner has about 14 GB free; the bundled DuckDB and the Tauri build need more.
+      # These preinstalled SDKs are never used here and free about 20 GB.
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Install Tauri system libraries
         if: runner.os == 'Linux'

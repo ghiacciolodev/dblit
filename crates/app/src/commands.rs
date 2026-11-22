@@ -10,19 +10,23 @@ use std::time::Duration;
 
 use dblit_core::analyze::{self, QueryFootprint};
 use dblit_core::config::{Config, ConfigWarning};
-use dblit_core::connect::{FileKind, OpenError};
+use dblit_core::connect::{
+    ConnectError, ConnectionProfile, Database, DbKind, OpenError, ServerInfo, ServerLimits,
+};
 use dblit_core::exec::{self, ExecError, QueryResult};
 use dblit_core::guard::{GuardContext, GuardError, guard};
 use dblit_core::paths::AppPaths;
 use dblit_core::schema::{IntrospectError, RelationSource, Schema};
+use dblit_core::secrets::{SecretError, connection_key};
 use dblit_core::store::{Decision, HistoryEntry, Outcome, RecentSource, TablePosition};
-use serde::Serialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
-use crate::session::{self, Session};
+use crate::session::{self, ConnectionWarning, Session};
 
 /// Analysis runs on every keystroke; anything this long is a paste accident, not a query.
 const MAX_QUERY_LEN: usize = 1_000_000;
@@ -46,21 +50,33 @@ pub struct ConfigSnapshot {
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct OpenedDatabase {
-    /// File name without folders, for the title bar.
+    /// File name or connection name, for the title bar.
     pub name: String,
-    /// The full path; also the key for the recent list.
+    /// The full path of a file (also the key for the recent list) or `connection:<id>`.
     pub source: String,
-    pub kind: FileKind,
+    pub kind: DbKind,
     pub schema: Schema,
     /// Tables the user moved by hand; the rest come from the automatic layout.
     pub positions: Vec<TablePosition>,
+    /// Servers only: version, encryption and write access found at connect time.
+    pub server: Option<ServerInfo>,
+    /// Shown for as long as the connection is open.
+    pub warnings: Vec<ConnectionWarning>,
 }
+
+/// A password typed in the interface. It crosses the IPC boundary once, when a connection is
+/// saved or tested, and goes straight into a `SecretString`: never kept as a plain `String`.
+#[derive(Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct PasswordInput(#[specta(type = String)] SecretString);
 
 #[derive(Debug, Clone, Copy, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     NoDatabase,
     OpenFailed,
+    ConnectFailed,
+    Keychain,
     IntrospectionFailed,
     InvalidInput,
     NotAllowed,
@@ -92,6 +108,21 @@ impl CommandError {
 impl From<OpenError> for CommandError {
     fn from(error: OpenError) -> Self {
         Self::new(ErrorCode::OpenFailed, error.to_string())
+    }
+}
+
+impl From<ConnectError> for CommandError {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::Invalid(message) => Self::new(ErrorCode::InvalidInput, message),
+            ConnectError::Server(message) => Self::new(ErrorCode::ConnectFailed, message),
+        }
+    }
+}
+
+impl From<SecretError> for CommandError {
+    fn from(error: SecretError) -> Self {
+        Self::new(ErrorCode::Keychain, error.to_string())
     }
 }
 
@@ -144,9 +175,19 @@ fn check_query(sql: &str) -> Result<(), CommandError> {
     }
 }
 
-async fn install(state: &AppState, session: Session) {
+async fn install(state: &AppState, session: Session) -> Result<OpenedDatabase, CommandError> {
+    let opened = session.describe(&state.store).await?;
     state.cancel_running();
     *state.session.write().await = Some(Arc::new(session));
+    Ok(opened)
+}
+
+fn limits(state: &AppState) -> ServerLimits {
+    ServerLimits {
+        statement_timeout: Duration::from_millis(u64::from(
+            state.config.config.limits.statement_timeout_ms.get(),
+        )),
+    }
 }
 
 #[tauri::command]
@@ -178,17 +219,7 @@ pub async fn current_database(
     let Some(session) = state.session.read().await.clone() else {
         return Ok(None);
     };
-    let positions = state.store.positions(&session.source).await?;
-    Ok(Some(OpenedDatabase {
-        name: PathBuf::from(&session.source).file_name().map_or_else(
-            || session.source.clone(),
-            |n| n.to_string_lossy().into_owned(),
-        ),
-        source: session.source.clone(),
-        kind: session.db.kind(),
-        schema: (*session.schema()?).clone(),
-        positions,
-    }))
+    Ok(Some(session.describe(&state.store).await?))
 }
 
 /// Shows the native file picker and opens the chosen file read-only. Returns `None` when the
@@ -219,9 +250,8 @@ pub async fn open_database(
     let path = picked
         .into_path()
         .map_err(|e| CommandError::new(ErrorCode::OpenFailed, e.to_string()))?;
-    let (session, opened) = session::open(&state.store, &path).await?;
-    install(&state, session).await;
-    Ok(Some(opened))
+    let session = session::open_file(&state.store, &path).await?;
+    Ok(Some(install(&state, session).await?))
 }
 
 /// Reopens a file from the recent list. Only paths the user once picked are accepted, so the
@@ -238,9 +268,151 @@ pub async fn open_recent(
             "this file is not in the recent list",
         ));
     }
-    let (session, opened) = session::open(&state.store, &PathBuf::from(source)).await?;
-    install(&state, session).await;
-    Ok(opened)
+    let session = session::open_file(&state.store, &PathBuf::from(source)).await?;
+    install(&state, session).await
+}
+
+/// Saved server connections, without passwords.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_connections(
+    state: State<'_, AppState>,
+) -> Result<Vec<ConnectionProfile>, CommandError> {
+    Ok(state.store.connections().await?)
+}
+
+/// Creates or updates a connection. `password`: `None` keeps the stored one, an empty string
+/// removes it (for servers that authenticate otherwise), anything else replaces it.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_connection(
+    mut profile: ConnectionProfile,
+    password: Option<PasswordInput>,
+    state: State<'_, AppState>,
+) -> Result<ConnectionProfile, CommandError> {
+    profile
+        .validate()
+        .map_err(|message| CommandError::new(ErrorCode::InvalidInput, message))?;
+    if profile.id.is_empty() {
+        profile.id = new_id()?;
+    } else if state.store.connection(&profile.id).await?.is_none() {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "unknown connection",
+        ));
+    }
+    if let Some(PasswordInput(password)) = password {
+        let secrets = Arc::clone(&state.secrets);
+        let key = connection_key(&profile.id);
+        tokio::task::spawn_blocking(move || {
+            if password.expose_secret().is_empty() {
+                secrets.delete(&key)
+            } else {
+                secrets.set(&key, &password)
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+    }
+    state.store.save_connection(&profile).await?;
+    Ok(profile)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_connection(id: String, state: State<'_, AppState>) -> Result<(), CommandError> {
+    if state.store.connection(&id).await?.is_none() {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "unknown connection",
+        ));
+    }
+    let secrets = Arc::clone(&state.secrets);
+    let key = connection_key(&id);
+    tokio::task::spawn_blocking(move || secrets.delete(&key))
+        .await
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+    Ok(state.store.delete_connection(&id).await?)
+}
+
+/// Connects with the given settings, reports what it found and disconnects. With no password
+/// given, a saved connection uses the one in the keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn test_connection(
+    profile: ConnectionProfile,
+    password: Option<PasswordInput>,
+    state: State<'_, AppState>,
+) -> Result<ServerInfo, CommandError> {
+    let password = match password {
+        Some(PasswordInput(password)) => Some(password),
+        None if !profile.id.is_empty() => stored_password(&state, &profile.id).await?,
+        None => None,
+    };
+    let (db, info) = Database::connect(&profile, password.as_ref(), limits(&state)).await?;
+    drop(db);
+    Ok(info)
+}
+
+/// Connects to a saved server and makes it the open database.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_connection(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<OpenedDatabase, CommandError> {
+    let profile = state
+        .store
+        .connection(&id)
+        .await?
+        .ok_or_else(|| CommandError::new(ErrorCode::InvalidInput, "unknown connection"))?;
+    let password = stored_password(&state, &id).await?;
+    let session =
+        session::connect(&state.store, &profile, password.as_ref(), limits(&state)).await?;
+    install(&state, session).await
+}
+
+/// Native picker for a certificate or key file. The webview only receives the chosen path.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_certificate(app: AppHandle) -> Result<Option<String>, CommandError> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Certificates and keys (PEM)", &["pem", "crt", "cer", "key"])
+        .add_filter("All files", &["*"])
+        .pick_file(move |picked| {
+            let _ = sender.send(picked);
+        });
+    let Some(picked) = receiver.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| CommandError::new(ErrorCode::InvalidInput, e.to_string()))?;
+    Ok(Some(path.display().to_string()))
+}
+
+async fn stored_password(state: &AppState, id: &str) -> Result<Option<SecretString>, CommandError> {
+    let secrets = Arc::clone(&state.secrets);
+    let key = connection_key(id);
+    Ok(tokio::task::spawn_blocking(move || secrets.get(&key))
+        .await
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??)
+}
+
+/// 128 random bits as hex: unique without coordination, and meaningless outside dblit.
+fn new_id() -> Result<String, CommandError> {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        CommandError::new(ErrorCode::Internal, format!("no system randomness: {e}"))
+    })?;
+    let mut id = String::with_capacity(32);
+    for b in bytes {
+        let _ = write!(id, "{b:02x}");
+    }
+    Ok(id)
 }
 
 #[tauri::command]

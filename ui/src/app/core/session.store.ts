@@ -159,6 +159,10 @@ export class SessionStore implements OnDestroy {
     await this.opened(() => this.commands.openRecent(source));
   }
 
+  async openConnection(id: string): Promise<void> {
+    await this.opened(() => this.commands.openConnection(id));
+  }
+
   async close(): Promise<void> {
     await this.commands.closeDatabase();
     this.database.set(null);

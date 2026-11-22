@@ -7,7 +7,9 @@
 | `crates/core` | All the logic. No Tauri dependency, so it is tested on its own and reused by the CLI. |
 | `crates/app` | The Tauri binary: commands, state, capabilities, startup. |
 | `crates/cli` | `dblit-cli`: configuration, introspection and, later, the evaluation set. |
+| `crates/test-support` | The `shop` sample, development certificates and `.env`, behind `just setup`. |
 | `ui` | The Angular interface. Presentation only: no network access, no secrets, no SQL. |
+| `dev` | Docker Compose with Postgres and MySQL for local development. |
 | `config/config.example.toml` | Every configuration key with its default. A test keeps it in sync with the code. |
 | `docs/adr` | Architecture decision records. |
 
@@ -19,7 +21,24 @@ Run `just` to list them. The ones you need most:
 - `just ci`: formatting, lints and tests, exactly as CI runs them.
 - `just bindings`: regenerate the TypeScript bindings after changing a Tauri command or a type it
   uses. CI fails if they are stale.
-- `just seed`: regenerate the sample databases in `samples/`.
+- `just seed`: regenerate the sample data (files in `samples/`, SQL for the containers).
+- `just test-int`: integration tests against real Postgres and MySQL. Each test starts its own
+  containers; set `DBLIT_TEST_REUSE_DEV_DB=1` in `.env` to use the ones from `just db-up` instead.
+
+## Development databases
+
+`just setup` writes `.env` with random passwords and the certificates in `dev/certs`; both stay
+on your machine. Then:
+
+- `just db-up`: Postgres on `127.0.0.1:54320` and MySQL on `127.0.0.1:33060`, loaded with the
+  `shop` sample.
+- `just db-up-all`: also a Postgres that only accepts TLS on `127.0.0.1:54321`. Its certificate
+  names `localhost` only, so connecting through `127.0.0.1` with verification must fail.
+- `just db-reset`: delete the data and start again.
+
+Each database has two users, with passwords in `.env`: `dblit_ro` can only read (the setup to
+recommend), `dblit_rw` can also write (to check the warning, and that the read-only session holds
+anyway).
 
 ## Disk space
 

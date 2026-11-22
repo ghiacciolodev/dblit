@@ -10,12 +10,16 @@ publish.workspace = true
 [features]
 # Only the desktop app needs TypeScript types; the CLI builds without specta.
 specta = ["dep:specta"]
+# Tests against real Postgres and MySQL; run with `just test-int` (needs Docker).
+integration = []
 
 [dependencies]
 directories.workspace = true
 duckdb.workspace = true
 figment.workspace = true
 futures-util.workspace = true
+keyring.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 specta = { workspace = true, optional = true }
@@ -27,8 +31,10 @@ tokio-util.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+dblit-test-support = { path = "../test-support" }
 figment = { workspace = true, features = ["test"] }
 proptest.workspace = true
+testcontainers.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 

@@ -12,14 +12,40 @@ ui := "pnpm --dir ui"
 default:
     @just --list
 
-# First setup: frontend dependencies and sample databases (the Rust toolchain installs itself on
-# the first cargo call)
-setup: && seed
+dev_tool := "cargo run -q -p dblit-test-support --bin dev --"
+compose := "docker compose -f dev/compose.yaml --env-file .env"
+
+# First setup: frontend dependencies, .env with random passwords, certificates and sample data
+# (the Rust toolchain installs itself on the first cargo call)
+setup: && env certs seed
     {{ ui }} install --frozen-lockfile
 
-# Regenerate samples/shop.sqlite and samples/shop.duckdb (fixed seed, same rows every time)
+# Regenerate the shop sample: samples/*.sqlite|duckdb and the SQL the containers load (fixed seed)
 seed:
-    cargo run -q -p dblit-test-support --bin seed -- samples
+    {{ dev_tool }} seed
+
+# Create .env from .env.example with random passwords; an existing .env is kept
+env:
+    {{ dev_tool }} env
+
+# Regenerate the development CA and certificates in dev/certs
+certs:
+    {{ dev_tool }} certs
+
+# Start Postgres and MySQL with the sample data and wait until they accept connections
+db-up:
+    {{ compose }} up -d --wait postgres mysql
+
+# Also start the Postgres that only accepts TLS (port 54321)
+db-up-all:
+    {{ compose }} --profile tls up -d --wait
+
+db-down:
+    {{ compose }} --profile tls down
+
+# Delete the containers' data and start again from the sample
+db-reset: && seed db-up
+    {{ compose }} --profile tls down -v
 
 # Print the version of every tool the project needs and the size of the build cache
 doctor: && cache-size
@@ -70,6 +96,10 @@ lint: build-ui
 test: build-ui
     cargo test --workspace
     {{ ui }} test
+
+# Integration tests against real Postgres and MySQL in containers (needs Docker)
+test-int:
+    cargo test -p dblit-core --features integration --test integration -- --test-threads 1
 
 # Regenerate ui/src/app/core/ipc/bindings.ts from the Rust commands
 bindings:

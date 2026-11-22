@@ -8,6 +8,8 @@ use serde::Serialize;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
+use crate::connect::{ConnectionProfile, ServerEngine, TlsMode, TlsSettings};
+
 /// History is for recalling recent work, not an audit log; old entries are dropped.
 const HISTORY_KEEP: i64 = 500;
 
@@ -111,6 +113,94 @@ impl Store {
             .await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })
+    }
+
+    /// Saved connection profiles, by name.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn connections(&self) -> Result<Vec<ConnectionProfile>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, name, engine, host, port, database, username, tls_mode,
+                    ca_file, client_cert_file, client_key_file
+             FROM connections ORDER BY name COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(profile_from_row).collect()
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the database read fails.
+    pub async fn connection(&self, id: &str) -> Result<Option<ConnectionProfile>, StoreError> {
+        let row = sqlx::query(
+            "SELECT id, name, engine, host, port, database, username, tls_mode,
+                    ca_file, client_cert_file, client_key_file
+             FROM connections WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(profile_from_row).transpose()
+    }
+
+    /// Inserts or replaces the profile with the same id.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn save_connection(&self, profile: &ConnectionProfile) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO connections (id, name, engine, host, port, database, username, tls_mode,
+                                      ca_file, client_cert_file, client_key_file, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+                 name = excluded.name, engine = excluded.engine, host = excluded.host,
+                 port = excluded.port, database = excluded.database, username = excluded.username,
+                 tls_mode = excluded.tls_mode, ca_file = excluded.ca_file,
+                 client_cert_file = excluded.client_cert_file,
+                 client_key_file = excluded.client_key_file",
+        )
+        .bind(&profile.id)
+        .bind(&profile.name)
+        .bind(profile.engine.name())
+        .bind(&profile.host)
+        .bind(i64::from(profile.port))
+        .bind(&profile.database)
+        .bind(&profile.username)
+        .bind(tls_mode_name(profile.tls.mode))
+        .bind(&profile.tls.ca_file)
+        .bind(&profile.tls.client_cert_file)
+        .bind(&profile.tls.client_key_file)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes the profile and everything remembered about it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database write fails.
+    pub async fn delete_connection(&self, id: &str) -> Result<(), StoreError> {
+        let source = connection_source(id);
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM connections WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for table in [
+            "DELETE FROM diagram_positions WHERE source = ?",
+            "DELETE FROM relation_decisions WHERE source = ?",
+            "DELETE FROM query_history WHERE source = ?",
+        ] {
+            sqlx::query(table).bind(&source).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// # Errors
@@ -339,6 +429,49 @@ impl Store {
     }
 }
 
+/// The key under which a connection's layout, decisions and history are stored.
+#[must_use]
+pub fn connection_source(id: &str) -> String {
+    format!("connection:{id}")
+}
+
+fn profile_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionProfile, StoreError> {
+    let engine = match row.try_get::<String, _>(2)?.as_str() {
+        "mysql" => ServerEngine::Mysql,
+        _ => ServerEngine::Postgres,
+    };
+    let mode = match row.try_get::<String, _>(7)?.as_str() {
+        "verify" => TlsMode::Verify,
+        "no_verify" => TlsMode::NoVerify,
+        "disabled" => TlsMode::Disabled,
+        _ => TlsMode::Auto,
+    };
+    Ok(ConnectionProfile {
+        id: row.try_get(0)?,
+        name: row.try_get(1)?,
+        engine,
+        host: row.try_get(3)?,
+        port: u16::try_from(row.try_get::<i64, _>(4)?).unwrap_or(0),
+        database: row.try_get(5)?,
+        username: row.try_get(6)?,
+        tls: TlsSettings {
+            mode,
+            ca_file: row.try_get(8)?,
+            client_cert_file: row.try_get(9)?,
+            client_key_file: row.try_get(10)?,
+        },
+    })
+}
+
+fn tls_mode_name(mode: TlsMode) -> &'static str {
+    match mode {
+        TlsMode::Auto => "auto",
+        TlsMode::Verify => "verify",
+        TlsMode::NoVerify => "no_verify",
+        TlsMode::Disabled => "disabled",
+    }
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -407,6 +540,44 @@ mod tests {
             store.relation_decisions("/a").await.unwrap(),
             [("r1".to_owned(), Decision::Confirmed)]
         );
+    }
+
+    #[tokio::test]
+    async fn connections_round_trip_and_delete_cleans_up() {
+        let store = Store::in_memory().await.unwrap();
+        let mut profile = ConnectionProfile {
+            id: "c1".into(),
+            name: "Shop".into(),
+            engine: ServerEngine::Mysql,
+            host: "db.example.com".into(),
+            port: 3306,
+            database: "shop".into(),
+            username: "reader".into(),
+            tls: TlsSettings {
+                mode: TlsMode::NoVerify,
+                ..TlsSettings::default()
+            },
+        };
+        store.save_connection(&profile).await.unwrap();
+        profile.name = "Shop (prod)".into();
+        store.save_connection(&profile).await.unwrap();
+        assert_eq!(store.connections().await.unwrap(), [profile.clone()]);
+
+        let source = connection_source("c1");
+        store
+            .save_position(
+                &source,
+                &TablePosition {
+                    table_id: "t".into(),
+                    x: 1.0,
+                    y: 2.0,
+                },
+            )
+            .await
+            .unwrap();
+        store.delete_connection("c1").await.unwrap();
+        assert!(store.connection("c1").await.unwrap().is_none());
+        assert_eq!(store.positions(&source).await.unwrap(), Vec::new());
     }
 
     #[tokio::test]

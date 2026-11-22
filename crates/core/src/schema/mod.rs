@@ -2,6 +2,8 @@
 
 mod duckdb;
 mod infer;
+mod mysql;
+mod postgres;
 mod sqlite;
 
 pub use infer::infer_relations;
@@ -10,7 +12,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::connect::{Engine, FileDatabase};
+use crate::connect::{Database, Engine};
 use crate::dialect::Dialect;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,9 +153,10 @@ impl Schema {
                 if matches.next().is_none() {
                     Some(first)
                 } else {
-                    self.tables
-                        .iter()
-                        .find(|t| eq(&t.name, name) && t.namespace.as_deref() == Some("main"))
+                    self.tables.iter().find(|t| {
+                        eq(&t.name, name)
+                            && t.namespace.as_deref() == self.dialect.default_namespace()
+                    })
                 }
             }
             [namespace, name] => self.tables.iter().find(|t| {
@@ -195,7 +198,7 @@ pub fn apply_decisions<'a>(
 /// # Errors
 ///
 /// Fails when a catalog query fails.
-pub async fn introspect(db: &FileDatabase) -> Result<Schema, IntrospectError> {
+pub async fn introspect(db: &Database) -> Result<Schema, IntrospectError> {
     let mut schema = match db.engine() {
         Engine::Sqlite(pool) => sqlite::introspect(pool).await?,
         Engine::Duckdb(handle) => {
@@ -204,6 +207,8 @@ pub async fn introspect(db: &FileDatabase) -> Result<Schema, IntrospectError> {
                 .await
                 .map_err(|_| IntrospectError::Interrupted)??
         }
+        Engine::Postgres(pool) => postgres::introspect(pool).await?,
+        Engine::Mysql(pool) => mysql::introspect(pool).await?,
     };
     schema.tables.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(schema)

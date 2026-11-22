@@ -1,0 +1,95 @@
+@if (form(); as current) {
+  <div class="center">
+    <app-connection-form
+      [editing]="editing()"
+      (saved)="onSaved($event)"
+      (cancelled)="form.set(null)"
+    />
+  </div>
+} @else {
+  <div class="columns">
+    <section class="card" aria-labelledby="files-title">
+      <h2 id="files-title" i18n="@@start.files">Files</h2>
+      <p class="muted" i18n="@@start.filesBody">
+        SQLite and DuckDB files open read-only: dblit never changes them.
+      </p>
+      <button
+        type="button"
+        class="primary"
+        (click)="session.open()"
+        [disabled]="session.opening()"
+        i18n="@@app.open"
+      >
+        Open file...
+      </button>
+      @if (session.recent().length > 0) {
+        <h3 i18n="@@app.recent">Recent</h3>
+        <ul class="list">
+          @for (item of session.recent(); track item.source) {
+            <li>
+              <button
+                type="button"
+                class="link"
+                [title]="item.source"
+                [disabled]="session.opening()"
+                (click)="session.openRecent(item.source)"
+              >
+                {{ fileName(item.source) }}
+              </button>
+              <span class="muted">{{ item.kind }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="card" aria-labelledby="servers-title">
+      <h2 id="servers-title" i18n="@@start.servers">Servers</h2>
+      <p class="muted" i18n="@@start.serversBody">
+        PostgreSQL and MySQL, in a read-only session. Passwords stay in the system keychain.
+      </p>
+      <button type="button" class="primary" (click)="form.set('new')" i18n="@@start.newConnection">
+        New connection...
+      </button>
+      @if (connections.list().length > 0) {
+        <ul class="list">
+          @for (c of connections.list(); track c.id) {
+            <li>
+              <button
+                type="button"
+                class="link"
+                [disabled]="session.opening()"
+                (click)="session.openConnection(c.id)"
+                [title]="c.username + '@' + c.host + ':' + c.port + '/' + c.database"
+              >
+                {{ c.name }}
+              </button>
+              <span class="muted">{{ c.engine }} · {{ c.host }}</span>
+              <span class="actions">
+                <button type="button" (click)="form.set(c)" i18n="@@start.edit">Edit</button>
+                <button
+                  type="button"
+                  [class.danger]="confirmDelete() === c.id"
+                  (click)="remove(c)"
+                  (blur)="confirmDelete.set(null)"
+                >
+                  @if (confirmDelete() === c.id) {
+                    <ng-container i18n="@@start.confirmDelete">Delete for good?</ng-container>
+                  } @else {
+                    <ng-container i18n="@@start.delete">Delete</ng-container>
+                  }
+                </button>
+              </span>
+            </li>
+          }
+        </ul>
+      }
+      @if (connections.error(); as error) {
+        <p class="danger" role="alert">{{ error }}</p>
+      }
+    </section>
+  </div>
+  @if (session.opening()) {
+    <p class="muted center-text" aria-live="polite" i18n="@@start.opening">Opening...</p>
+  }
+}

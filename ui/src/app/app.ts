@@ -10,6 +10,7 @@ import {
 
 import { AppStore } from './core/app.store';
 import { SessionStore } from './core/session.store';
+import { StartScreen } from './features/connections/start-screen';
 import { HistoryList } from './features/results/history-list';
 import { ResultsTable } from './features/results/results-table';
 import { SchemaDiagram } from './features/schema-diagram/schema-diagram';
@@ -17,7 +18,7 @@ import { SqlEditor } from './features/sql-editor/sql-editor';
 
 @Component({
   selector: 'app-root',
-  imports: [SchemaDiagram, SqlEditor, ResultsTable, HistoryList],
+  imports: [SchemaDiagram, SqlEditor, ResultsTable, HistoryList, StartScreen],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -52,9 +53,5 @@ export class App implements OnInit {
   ngOnInit(): void {
     void this.store.load();
     void this.session.restore();
-  }
-
-  protected fileName(path: string): string {
-    return path.split(/[\\/]/).pop() ?? path;
   }
 }

@@ -229,7 +229,7 @@ fn parse_expressions(text: Option<&str>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::connect::FileDatabase;
+    use crate::connect::Database;
     use crate::schema::{TableKind, introspect};
     use crate::test_support::{SHOP_SQL, duckdb_fixture};
 
@@ -237,7 +237,7 @@ mod tests {
     async fn reads_tables_keys_and_relations() {
         let dir = tempfile::tempdir().unwrap();
         let path = duckdb_fixture(dir.path(), SHOP_SQL);
-        let db = FileDatabase::open(&path).await.unwrap();
+        let db = Database::open_file(&path).await.unwrap();
         let schema = introspect(&db).await.unwrap();
 
         let ids: Vec<_> = schema.tables.iter().map(|t| t.id.as_str()).collect();

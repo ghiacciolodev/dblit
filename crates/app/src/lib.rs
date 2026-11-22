@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use dblit_core::config::{self, LoadedConfig};
 use dblit_core::paths::{AppPaths, PathsError};
+use dblit_core::secrets::{KeychainStore, SecretStore};
 use dblit_core::store::Store;
 use tauri_specta::collect_commands;
 use tokio::sync::RwLock;
@@ -23,6 +24,8 @@ pub struct AppState {
     pub paths: AppPaths,
     pub config: LoadedConfig,
     pub store: Store,
+    /// Connection passwords: the system keychain.
+    pub secrets: Arc<dyn SecretStore>,
     /// The open database, if any. Replacing it drops the previous connections.
     pub session: RwLock<Option<Arc<Session>>>,
     /// The query running now, so a new run or a cancel can stop it.
@@ -58,6 +61,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::open_database,
         commands::open_recent,
         commands::recent_sources,
+        commands::list_connections,
+        commands::save_connection,
+        commands::delete_connection,
+        commands::test_connection,
+        commands::open_connection,
+        commands::pick_certificate,
         commands::close_database,
         commands::analyze_query,
         commands::format_query,
@@ -107,8 +116,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
 
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let session = initial.and_then(|path| {
-        tauri::async_runtime::block_on(session::open(&store, &path))
-            .map(|(session, _)| Arc::new(session))
+        tauri::async_runtime::block_on(session::open_file(&store, &path))
+            .map(Arc::new)
             .map_err(
                 |error| tracing::warn!(%error, "the file given on the command line did not open"),
             )
@@ -122,6 +131,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             paths,
             config: loaded,
             store,
+            secrets: Arc::new(KeychainStore),
             session: RwLock::new(session),
             running: Mutex::new(None),
             run_ids: AtomicU64::new(0),

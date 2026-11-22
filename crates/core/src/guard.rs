@@ -76,6 +76,8 @@ pub enum GuardError {
     FileInFrom,
     #[error("the query could not be prepared safely for execution")]
     Unrenderable,
+    #[error("MySQL comments starting with ! are executed by the server and are not allowed")]
+    ExecutableComment,
 }
 
 /// Checks `sql` and returns the text to execute.
@@ -88,6 +90,9 @@ pub fn guard(sql: &str, ctx: &GuardContext) -> Result<GuardedQuery, GuardError> 
         return Err(GuardError::Empty);
     }
     let parser_dialect = ctx.dialect.parser_dialect();
+    if ctx.dialect == Dialect::Mysql && has_executable_comment(sql, parser_dialect.as_ref()) {
+        return Err(GuardError::ExecutableComment);
+    }
     let mut statements =
         Parser::parse_sql(parser_dialect.as_ref(), sql).map_err(|e| GuardError::Syntax {
             message: e.to_string(),
@@ -255,6 +260,70 @@ fn forbidden_functions(dialect: Dialect) -> &'static [&'static str] {
             "query",
             "query_table",
         ],
+        Dialect::Postgres => &[
+            "pg_read_file",
+            "pg_read_binary_file",
+            "pg_ls_dir",
+            "pg_ls_logdir",
+            "pg_ls_waldir",
+            "pg_ls_tmpdir",
+            "pg_ls_archive_statusdir",
+            "pg_stat_file",
+            "lo_import",
+            "lo_export",
+            "lo_from_bytea",
+            "lo_put",
+            "lo_unlink",
+            "dblink",
+            "dblink_exec",
+            "dblink_connect",
+            "dblink_send_query",
+            "set_config",
+            "pg_sleep",
+            "pg_sleep_for",
+            "pg_sleep_until",
+            "pg_terminate_backend",
+            "pg_cancel_backend",
+            "pg_reload_conf",
+            "pg_rotate_logfile",
+            "pg_advisory_lock",
+            "pg_advisory_xact_lock",
+            "pg_try_advisory_lock",
+            "pg_try_advisory_xact_lock",
+            "pg_logical_emit_message",
+            "nextval",
+            "setval",
+            // Run SQL given as text, which would skip this whole check.
+            "query_to_xml",
+            "query_to_xml_and_xmlschema",
+            "query_to_xmlschema",
+        ],
+        Dialect::Mysql => &[
+            "load_file",
+            "sleep",
+            "benchmark",
+            "get_lock",
+            "release_lock",
+            "release_all_locks",
+            "sys_exec",
+            "sys_eval",
+        ],
+    }
+}
+
+/// MySQL and MariaDB execute the content of `/*! ... */` and `/*M! ... */` comments. The MySQL
+/// tokenizer already expands `/*!` into tokens, so that content is checked like any other code;
+/// MariaDB's `/*M!` stays a comment for the parser, and a comment the server runs while the guard
+/// skips it would make the checked query differ from the executed one.
+fn has_executable_comment(sql: &str, dialect: &dyn sqlparser::dialect::Dialect) -> bool {
+    use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
+    match Tokenizer::new(dialect, sql).tokenize() {
+        Ok(tokens) => tokens.iter().any(|token| {
+            matches!(token, Token::Whitespace(Whitespace::MultiLineComment(text))
+                if text.starts_with('!') || text.starts_with("M!"))
+        }),
+        // Unreadable text is refused by the parser right after; nothing to add here.
+        Err(_) => false,
     }
 }
 
@@ -467,6 +536,65 @@ mod tests {
                 "{sql}"
             );
         }
+    }
+
+    #[test]
+    fn mysql_executable_comments_are_refused() {
+        let mysql = |sql: &str| {
+            guard(
+                sql,
+                &GuardContext {
+                    dialect: Dialect::Mysql,
+                    max_rows: 10,
+                },
+            )
+        };
+        for sql in [
+            "SELECT 1 /*! ; DELETE FROM t */",
+            "SELECT /*!50000 SLEEP(10), */ 1",
+            "SELECT 1 /*M! , 2 */",
+        ] {
+            assert!(mysql(sql).is_err(), "{sql}");
+        }
+        assert_eq!(
+            mysql("SELECT 1 /*M! , 2 */").unwrap_err(),
+            GuardError::ExecutableComment
+        );
+        assert!(mysql("SELECT 1 /* plain comment */").is_ok());
+    }
+
+    #[test]
+    fn server_functions_are_refused() {
+        let pg = |sql: &str| {
+            guard(
+                sql,
+                &GuardContext {
+                    dialect: Dialect::Postgres,
+                    max_rows: 10,
+                },
+            )
+        };
+        for sql in [
+            "SELECT pg_read_file('/etc/passwd')",
+            "SELECT pg_sleep(100)",
+            "SELECT * FROM dblink('host=x', 'DELETE FROM t') AS r(a int)",
+            "SELECT query_to_xml('DELETE FROM t', true, true, '')",
+            "SELECT nextval('seq')",
+            "SELECT set_config('default_transaction_read_only', 'off', false)",
+        ] {
+            assert!(
+                matches!(pg(sql), Err(GuardError::ForbiddenFunction { .. })),
+                "{sql}"
+            );
+        }
+        for sql in [
+            "SET default_transaction_read_only = off",
+            "LOCK TABLE t",
+            "COPY t TO '/tmp/x'",
+        ] {
+            assert!(pg(sql).is_err(), "{sql}");
+        }
+        assert!(pg("SELECT * FROM t FOR SHARE").is_err());
     }
 
     #[test]

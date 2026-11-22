@@ -16,6 +16,8 @@ tauri-build.workspace = true
 
 [dependencies]
 dblit-core = { workspace = true, features = ["specta"] }
+getrandom.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true

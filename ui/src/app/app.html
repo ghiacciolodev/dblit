@@ -2,15 +2,12 @@
   <h1 class="brand">dblit</h1>
   @if (session.database(); as db) {
     <span class="db" [title]="db.source">{{ db.name }}</span>
-    <span class="kind">{{ db.kind }}</span>
-    <button
-      type="button"
-      (click)="session.open()"
-      [disabled]="session.opening()"
-      i18n="@@app.openOther"
-    >
-      Open another file
-    </button>
+    <span class="kind">
+      {{ db.kind }}
+      @if (db.server; as server) {
+        {{ server.version }}
+      }
+    </span>
     <button type="button" (click)="session.close()" i18n="@@app.close">Close</button>
   }
   @if (store.info(); as info) {
@@ -45,6 +42,34 @@
       }
     </ul>
   </section>
+}
+
+@if (session.database()?.warnings; as warnings) {
+  @for (w of warnings; track w.kind) {
+    @switch (w.kind) {
+      @case ('not_encrypted') {
+        <section class="panel panel-error" role="status" i18n="@@warning.notEncrypted">
+          Not encrypted: queries, results and the password travel in clear text to this server.
+        </section>
+      }
+      @case ('not_verified') {
+        <section class="panel panel-error" role="status" i18n="@@warning.notVerified">
+          Encrypted, but the server's certificate is not verified: another machine could pose as
+          this server.
+        </section>
+      }
+      @case ('can_write') {
+        @if (w.kind === 'can_write') {
+          <section class="panel panel-warning" role="status">
+            <span i18n="@@warning.canWrite"
+              >This user can also write ({{ w.reasons.join(', ') }}). dblit stays read-only, but
+              connecting with a read-only user is safer.</span
+            >
+          </section>
+        }
+      }
+    }
+  }
 }
 
 @if (session.error(); as error) {
@@ -89,36 +114,5 @@
     </div>
   </main>
 } @else {
-  <main class="empty">
-    <h2 i18n="@@app.empty.title">Open a database file</h2>
-    <p i18n="@@app.empty.body">SQLite and DuckDB files open read-only: dblit never changes them.</p>
-    <button
-      type="button"
-      class="primary"
-      (click)="session.open()"
-      [disabled]="session.opening()"
-      i18n="@@app.open"
-    >
-      Open file...
-    </button>
-    @if (session.recent().length > 0) {
-      <h3 i18n="@@app.recent">Recent</h3>
-      <ul class="recent">
-        @for (item of session.recent(); track item.source) {
-          <li>
-            <button
-              type="button"
-              class="link"
-              [title]="item.source"
-              [disabled]="session.opening()"
-              (click)="session.openRecent(item.source)"
-            >
-              {{ fileName(item.source) }}
-            </button>
-            <span class="muted">{{ item.kind }}</span>
-          </li>
-        }
-      </ul>
-    }
-  </main>
+  <app-start-screen class="start" />
 }

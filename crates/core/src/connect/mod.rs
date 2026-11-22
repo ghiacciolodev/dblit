@@ -1,40 +1,72 @@
-//! Opening database files in read-only mode.
+//! Opening databases read-only: local files and Postgres or MySQL servers.
 //!
-//! Read only is enforced by the engine itself (SQLite `mode=ro` plus `query_only`, DuckDB
-//! `access_mode = READ_ONLY`). The query guard comes later as an extra layer, not as a
-//! replacement.
+//! Read only is enforced by the engine itself, below the query guard: SQLite `mode=ro` plus
+//! `query_only`, DuckDB `access_mode = READ_ONLY`, a read-only default transaction on Postgres
+//! and a read-only session on MySQL. The guard is an extra layer, not a replacement.
+
+mod privileges;
+mod profile;
+mod server;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use secrecy::SecretString;
 use serde::Serialize;
+use sqlx::mysql::MySqlPool;
+use sqlx::postgres::PgPool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 use crate::dialect::Dialect;
 
-/// The plan caps every database at four pooled connections: enough for a query, an EXPLAIN and
-/// introspection at once, without hogging a shared server later.
+pub use privileges::WriteAccess;
+pub use profile::{ConnectionProfile, ServerEngine, TlsMode, TlsSettings};
+pub use server::{ConnectError, ServerInfo};
+
+/// The plan caps every database at four pooled connections: enough for a query, its cancel
+/// request and introspection at once, without hogging a shared server.
 const MAX_CONNECTIONS: u32 = 4;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
-pub enum FileKind {
+pub enum DbKind {
     Sqlite,
     Duckdb,
+    Postgres,
+    Mysql,
 }
 
-impl FileKind {
+impl DbKind {
     #[must_use]
     pub fn dialect(self) -> Dialect {
         match self {
             Self::Sqlite => Dialect::Sqlite,
             Self::Duckdb => Dialect::Duckdb,
+            Self::Postgres => Dialect::Postgres,
+            Self::Mysql => Dialect::Mysql,
         }
     }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sqlite => "sqlite",
+            Self::Duckdb => "duckdb",
+            Self::Postgres => "postgres",
+            Self::Mysql => "mysql",
+        }
+    }
+}
+
+/// How long a statement may run, set on the server too so a lost client cannot leave a query
+/// running.
+#[derive(Debug, Clone, Copy)]
+pub struct ServerLimits {
+    pub statement_timeout: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +89,8 @@ pub enum OpenError {
 pub(crate) enum Engine {
     Sqlite(SqlitePool),
     Duckdb(DuckdbHandle),
+    Postgres(PgPool),
+    Mysql(MySqlPool),
 }
 
 pub(crate) struct DuckdbHandle {
@@ -66,59 +100,68 @@ pub(crate) struct DuckdbHandle {
     pub(crate) interrupt: Arc<duckdb::InterruptHandle>,
 }
 
-/// An open database file. Dropping it closes the connections.
-pub struct FileDatabase {
-    path: PathBuf,
-    kind: FileKind,
+/// An open database. Dropping it closes the connections.
+pub struct Database {
+    kind: DbKind,
     engine: Engine,
 }
 
-impl std::fmt::Debug for FileDatabase {
+impl std::fmt::Debug for Database {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileDatabase")
-            .field("path", &self.path)
+        f.debug_struct("Database")
             .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
 }
 
-impl FileDatabase {
-    /// Opens `path` read-only. The format comes from the file header, not the extension, since
-    /// both engines accept any file name.
+impl Database {
+    /// Opens a database file read-only. The format comes from the file header, not the
+    /// extension, since both engines accept any file name.
     ///
     /// # Errors
     ///
     /// Fails when the file cannot be read, is neither SQLite nor DuckDB, or the engine refuses it.
-    pub async fn open(path: &Path) -> Result<Self, OpenError> {
+    pub async fn open_file(path: &Path) -> Result<Self, OpenError> {
         let kind = detect_kind(path)?;
-        let engine = match kind {
-            FileKind::Sqlite => Engine::Sqlite(open_sqlite(path).await?),
-            FileKind::Duckdb => {
-                let owned = path.to_path_buf();
-                let conn = tokio::task::spawn_blocking(move || open_duckdb(&owned))
-                    .await
-                    .map_err(|_| OpenError::Interrupted)??;
-                let interrupt = conn.interrupt_handle();
-                Engine::Duckdb(DuckdbHandle {
-                    conn: Arc::new(Mutex::new(conn)),
-                    interrupt,
-                })
-            }
+        let engine = if kind == DbKind::Sqlite {
+            Engine::Sqlite(open_sqlite(path).await?)
+        } else {
+            let owned = path.to_path_buf();
+            let conn = tokio::task::spawn_blocking(move || open_duckdb(&owned))
+                .await
+                .map_err(|_| OpenError::Interrupted)??;
+            let interrupt = conn.interrupt_handle();
+            Engine::Duckdb(DuckdbHandle {
+                conn: Arc::new(Mutex::new(conn)),
+                interrupt,
+            })
         };
-        Ok(Self {
-            path: path.to_path_buf(),
-            kind,
-            engine,
-        })
+        Ok(Self { kind, engine })
+    }
+
+    /// Connects to a Postgres or MySQL server in a read-only session and reports what the
+    /// connection looks like: version, encryption, and whether the user could write.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server cannot be reached, refuses the login or the TLS check fails. The
+    /// message never contains the password.
+    pub async fn connect(
+        profile: &ConnectionProfile,
+        password: Option<&SecretString>,
+        limits: ServerLimits,
+    ) -> Result<(Self, ServerInfo), ConnectError> {
+        profile.validate().map_err(ConnectError::Invalid)?;
+        let (engine, info) = server::connect(profile, password, limits).await?;
+        let kind = match profile.engine {
+            ServerEngine::Postgres => DbKind::Postgres,
+            ServerEngine::Mysql => DbKind::Mysql,
+        };
+        Ok((Self { kind, engine }, info))
     }
 
     #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    #[must_use]
-    pub fn kind(&self) -> FileKind {
+    pub fn kind(&self) -> DbKind {
         self.kind
     }
 
@@ -155,7 +198,7 @@ const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// DuckDB writes its magic bytes after an 8-byte checksum at the start of the file.
 const DUCKDB_MAGIC: &[u8; 4] = b"DUCK";
 
-fn detect_kind(path: &Path) -> Result<FileKind, OpenError> {
+fn detect_kind(path: &Path) -> Result<DbKind, OpenError> {
     let read_error = |source| OpenError::Read {
         path: path.to_path_buf(),
         source,
@@ -166,12 +209,31 @@ fn detect_kind(path: &Path) -> Result<FileKind, OpenError> {
     let header = &header[..read];
 
     if header.starts_with(SQLITE_MAGIC) {
-        Ok(FileKind::Sqlite)
+        Ok(DbKind::Sqlite)
     } else if header.get(8..12) == Some(DUCKDB_MAGIC.as_slice()) {
-        Ok(FileKind::Duckdb)
+        Ok(DbKind::Duckdb)
     } else {
         Err(OpenError::UnknownFormat(path.to_path_buf()))
     }
+}
+
+/// For integration tests only: runs a statement on the database's own pool, bypassing the guard,
+/// to prove the read-only session refuses writes on its own.
+///
+/// # Errors
+///
+/// Returns the engine's error, which is the expected outcome for any write.
+#[cfg(feature = "integration")]
+pub async fn execute_unguarded_for_tests(db: &Database, sql: &str) -> Result<(), String> {
+    use sqlx::AssertSqlSafe;
+    let sql = AssertSqlSafe(sql.to_owned());
+    match db.engine() {
+        Engine::Postgres(pool) => sqlx::raw_sql(sql).execute(pool).await.map(|_| ()),
+        Engine::Mysql(pool) => sqlx::raw_sql(sql).execute(pool).await.map(|_| ()),
+        Engine::Sqlite(pool) => sqlx::raw_sql(sql).execute(pool).await.map(|_| ()),
+        Engine::Duckdb(_) => return Err("not used for DuckDB".into()),
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -184,8 +246,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = sqlite_fixture(dir.path(), "CREATE TABLE t (id INTEGER PRIMARY KEY);").await;
 
-        let db = FileDatabase::open(&path).await.unwrap();
-        assert_eq!(db.kind(), FileKind::Sqlite);
+        let db = Database::open_file(&path).await.unwrap();
+        assert_eq!(db.kind(), DbKind::Sqlite);
         let Engine::Sqlite(pool) = db.engine() else {
             panic!("expected SQLite")
         };
@@ -203,8 +265,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = duckdb_fixture(dir.path(), "CREATE TABLE t (id INTEGER PRIMARY KEY);");
 
-        let db = FileDatabase::open(&path).await.unwrap();
-        assert_eq!(db.kind(), FileKind::Duckdb);
+        let db = Database::open_file(&path).await.unwrap();
+        assert_eq!(db.kind(), DbKind::Duckdb);
         let Engine::Duckdb(DuckdbHandle { conn, .. }) = db.engine() else {
             panic!("expected DuckDB")
         };
@@ -226,7 +288,7 @@ mod tests {
         let path = dir.path().join("notes.txt");
         std::fs::write(&path, "hello").unwrap();
         assert!(matches!(
-            FileDatabase::open(&path).await,
+            Database::open_file(&path).await,
             Err(OpenError::UnknownFormat(_))
         ));
     }

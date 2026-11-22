@@ -1,22 +1,41 @@
-//! Opening a database into the app state, shared by the file picker, the recent list and the
-//! command line.
+//! Opening a database into the app state: files from the picker, the recent list or the command
+//! line, and saved server connections.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use dblit_core::connect::FileDatabase;
+use dblit_core::connect::{ConnectionProfile, Database, ServerInfo, ServerLimits};
 use dblit_core::schema::{self, Schema};
-use dblit_core::store::Store;
+use dblit_core::store::{Store, connection_source};
+use secrecy::SecretString;
+use serde::Serialize;
 
 use crate::commands::{CommandError, ErrorCode, OpenedDatabase};
 
 pub struct Session {
-    pub db: FileDatabase,
+    pub db: Database,
+    /// What the title bar shows: the file name or the connection's name.
+    pub name: String,
     /// Key under which the store keeps this database's layout, decisions and history.
     pub source: String,
+    /// For servers: what was learned at connect time, for the permanent warnings.
+    pub server: Option<ServerInfo>,
+    pub warnings: Vec<ConnectionWarning>,
     /// Replaced when the user confirms or rejects an inferred relation; analysis tasks clone
     /// the `Arc` and never hold the lock while they run.
     pub schema: RwLock<Arc<Schema>>,
+}
+
+/// Conditions shown for as long as the connection stays open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectionWarning {
+    /// The user may change data or structure. dblit stays read-only either way.
+    CanWrite { reasons: Vec<String> },
+    /// Traffic to a remote server travels in clear text.
+    NotEncrypted,
+    /// Encrypted, but the server's identity was not checked.
+    NotVerified,
 }
 
 impl Session {
@@ -45,50 +64,103 @@ impl Session {
         *slot = Arc::new(schema);
         Ok(())
     }
+
+    /// What the interface needs to show this database.
+    ///
+    /// # Errors
+    ///
+    /// Fails only if the schema lock was poisoned.
+    pub async fn describe(&self, store: &Store) -> Result<OpenedDatabase, CommandError> {
+        let positions = store.positions(&self.source).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "saved diagram positions could not be read");
+            Vec::new()
+        });
+        Ok(OpenedDatabase {
+            name: self.name.clone(),
+            source: self.source.clone(),
+            kind: self.db.kind(),
+            schema: (*self.schema()?).clone(),
+            positions,
+            server: self.server.clone(),
+            warnings: self.warnings.clone(),
+        })
+    }
 }
 
-/// Opens `path`, reads its schema, adds inferred relations and the user's past decisions on them.
-pub async fn open(store: &Store, path: &Path) -> Result<(Session, OpenedDatabase), CommandError> {
+/// Opens a database file, reads its schema, adds inferred relations and the user's past
+/// decisions on them.
+pub async fn open_file(store: &Store, path: &Path) -> Result<Session, CommandError> {
     let path = canonical(path);
     let source = display(&path);
     tracing::info!(path = %source, "opening database file");
 
-    let db = FileDatabase::open(&path).await?;
+    let db = Database::open_file(&path).await?;
     let schema = load_schema(store, &db, &source).await?;
-    let positions = store.positions(&source).await.unwrap_or_else(|error| {
-        tracing::warn!(%error, "saved diagram positions could not be read");
-        Vec::new()
-    });
-    let kind = db.kind();
-    if let Err(error) = store.touch_recent(&source, kind_name(kind)).await {
+    if let Err(error) = store.touch_recent(&source, db.kind().name()).await {
         tracing::warn!(%error, "the recent files list could not be updated");
     }
-    tracing::info!(
-        tables = schema.tables.len(),
-        relations = schema.relations.len(),
-        "schema loaded"
-    );
-
-    let opened = OpenedDatabase {
+    log_loaded(&schema);
+    Ok(Session {
         name: path
             .file_name()
             .map_or_else(|| source.clone(), |n| n.to_string_lossy().into_owned()),
-        source: source.clone(),
-        kind,
-        schema: schema.clone(),
-        positions,
-    };
-    let session = Session {
         db,
         source,
+        server: None,
+        warnings: Vec::new(),
         schema: RwLock::new(Arc::new(schema)),
-    };
-    Ok((session, opened))
+    })
+}
+
+/// Connects to a saved server in a read-only session and reads its schema.
+pub async fn connect(
+    store: &Store,
+    profile: &ConnectionProfile,
+    password: Option<&SecretString>,
+    limits: ServerLimits,
+) -> Result<Session, CommandError> {
+    // Host and user identify the server in the log; the password never does.
+    tracing::info!(
+        engine = profile.engine.name(),
+        host = %profile.host,
+        user = %profile.username,
+        "connecting"
+    );
+    let (db, info) = Database::connect(profile, password, limits).await?;
+    let source = connection_source(&profile.id);
+    let schema = load_schema(store, &db, &source).await?;
+    log_loaded(&schema);
+    Ok(Session {
+        name: profile.name.clone(),
+        db,
+        source,
+        warnings: warnings(profile, &info),
+        server: Some(info),
+        schema: RwLock::new(Arc::new(schema)),
+    })
+}
+
+pub fn warnings(profile: &ConnectionProfile, info: &ServerInfo) -> Vec<ConnectionWarning> {
+    let mut out = Vec::new();
+    // On this machine traffic never reaches a network, so plain text is no risk.
+    if !profile.is_local() {
+        if !info.encrypted {
+            out.push(ConnectionWarning::NotEncrypted);
+        } else if !info.verified {
+            out.push(ConnectionWarning::NotVerified);
+        }
+    }
+    if info.write_access.can_write {
+        out.push(ConnectionWarning::CanWrite {
+            reasons: info.write_access.reasons.clone(),
+        });
+    }
+    out
 }
 
 pub async fn load_schema(
     store: &Store,
-    db: &FileDatabase,
+    db: &Database,
     source: &str,
 ) -> Result<Schema, CommandError> {
     let mut schema = schema::introspect(db).await?;
@@ -109,11 +181,12 @@ pub async fn load_schema(
     Ok(schema)
 }
 
-pub fn kind_name(kind: dblit_core::connect::FileKind) -> &'static str {
-    match kind {
-        dblit_core::connect::FileKind::Sqlite => "sqlite",
-        dblit_core::connect::FileKind::Duckdb => "duckdb",
-    }
+fn log_loaded(schema: &Schema) {
+    tracing::info!(
+        tables = schema.tables.len(),
+        relations = schema.relations.len(),
+        "schema loaded"
+    );
 }
 
 /// One spelling per file, so the same database opened twice shares its layout and history.
@@ -133,8 +206,8 @@ fn display(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::display;
-    use std::path::Path;
+    use super::*;
+    use dblit_core::connect::{ServerEngine, TlsSettings, WriteAccess};
 
     #[test]
     fn drive_paths_lose_the_verbatim_prefix() {
@@ -142,6 +215,60 @@ mod tests {
         assert_eq!(
             display(Path::new(r"\\?\UNC\server\share")),
             r"\\?\UNC\server\share"
+        );
+    }
+
+    fn info(encrypted: bool, verified: bool, can_write: bool) -> ServerInfo {
+        ServerInfo {
+            version: "17".into(),
+            encrypted,
+            verified,
+            write_access: WriteAccess {
+                can_write,
+                reasons: if can_write {
+                    vec!["INSERT".into()]
+                } else {
+                    Vec::new()
+                },
+            },
+        }
+    }
+
+    fn profile(host: &str) -> ConnectionProfile {
+        ConnectionProfile {
+            id: "c".into(),
+            name: "c".into(),
+            engine: ServerEngine::Postgres,
+            host: host.into(),
+            port: 5432,
+            database: "d".into(),
+            username: "u".into(),
+            tls: TlsSettings::default(),
+        }
+    }
+
+    #[test]
+    fn warnings_depend_on_where_the_server_is() {
+        assert_eq!(
+            warnings(&profile("localhost"), &info(false, false, false)),
+            Vec::new()
+        );
+        assert_eq!(
+            warnings(&profile("db.example.com"), &info(false, false, false)),
+            [ConnectionWarning::NotEncrypted]
+        );
+        assert_eq!(
+            warnings(&profile("db.example.com"), &info(true, false, true)),
+            [
+                ConnectionWarning::NotVerified,
+                ConnectionWarning::CanWrite {
+                    reasons: vec!["INSERT".into()]
+                }
+            ]
+        );
+        assert_eq!(
+            warnings(&profile("db.example.com"), &info(true, true, false)),
+            Vec::new()
         );
     }
 }

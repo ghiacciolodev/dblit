@@ -23,6 +23,23 @@ export const commands = {
 	 */
 	openRecent: (source: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("open_recent", { source }, options),
 	recentSources: (options?: InvokeOptions) => __TAURI_INVOKE<RecentSource[]>("recent_sources", undefined, options),
+	/**  Saved server connections, without passwords. */
+	listConnections: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionProfile_Serialize[]>("list_connections", undefined, options),
+	/**
+	 *  Creates or updates a connection. `password`: `None` keeps the stored one, an empty string
+	 *  removes it (for servers that authenticate otherwise), anything else replaces it.
+	 */
+	saveConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ConnectionProfile_Serialize>("save_connection", { profile, password }, options),
+	deleteConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_connection", { id }, options),
+	/**
+	 *  Connects with the given settings, reports what it found and disconnects. With no password
+	 *  given, a saved connection uses the one in the keychain.
+	 */
+	testConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ServerInfo>("test_connection", { profile, password }, options),
+	/**  Connects to a saved server and makes it the open database. */
+	openConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("open_connection", { id }, options),
+	/**  Native picker for a certificate or key file. The webview only receives the chosen path. */
+	pickCertificate: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_certificate", undefined, options),
 	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
 	/**
 	 *  Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is
@@ -151,6 +168,43 @@ export type Config_Serialize = {
 	logging: Logging_Serialize,
 };
 
+export type ConnectionProfile = ConnectionProfile_Serialize | ConnectionProfile_Deserialize;
+
+export type ConnectionProfile_Deserialize = {
+	/**  Random id: the key for the store and the keychain. Empty for a profile not saved yet. */
+	id: string,
+	name: string,
+	engine: ServerEngine,
+	host: string,
+	port: number,
+	database: string,
+	username: string,
+	tls: TlsSettings_Deserialize,
+};
+
+export type ConnectionProfile_Serialize = {
+	/**  Random id: the key for the store and the keychain. Empty for a profile not saved yet. */
+	id: string,
+	name: string,
+	engine: ServerEngine,
+	host: string,
+	port: number,
+	database: string,
+	username: string,
+	tls: TlsSettings_Serialize,
+};
+
+/**  Conditions shown for as long as the connection stays open. */
+export type ConnectionWarning = 
+/**  The user may change data or structure. dblit stays read-only either way. */
+{ kind: "can_write"; reasons: string[] } | 
+/**  Traffic to a remote server travels in clear text. */
+{ kind: "not_encrypted" } | 
+/**  Encrypted, but the server's identity was not checked. */
+{ kind: "not_verified" };
+
+export type DbKind = "sqlite" | "duckdb" | "postgres" | "mysql";
+
 export type Decision = "confirmed" | "rejected";
 
 export type Diagnostic = Diagnostic_Serialize | Diagnostic_Deserialize;
@@ -173,11 +227,11 @@ export type Diagnostic_Serialize = {
 	span: TextSpan | null,
 };
 
-export type Dialect = "sqlite" | "duckdb";
+export type Dialect = "sqlite" | "duckdb" | "postgres" | "mysql";
 
 export type Effort = "low" | "medium" | "high";
 
-export type ErrorCode = "no_database" | "open_failed" | "introspection_failed" | "invalid_input" | "not_allowed" | "query_refused" | "query_failed" | "cancelled" | "timeout" | "internal";
+export type ErrorCode = "no_database" | "open_failed" | "connect_failed" | "keychain" | "introspection_failed" | "invalid_input" | "not_allowed" | "query_refused" | "query_failed" | "cancelled" | "timeout" | "internal";
 
 /**  One threshold per dialect: Postgres and MySQL report plan costs in unrelated units. */
 export type ExplainCostThreshold = ExplainCostThreshold_Serialize | ExplainCostThreshold_Deserialize;
@@ -193,8 +247,6 @@ export type ExplainCostThreshold_Serialize = {
 	postgres: PositiveCost,
 	mysql: PositiveCost,
 };
-
-export type FileKind = "sqlite" | "duckdb";
 
 export type General = General_Serialize | General_Deserialize;
 
@@ -328,26 +380,40 @@ export type ModelName = string;
 export type OpenedDatabase = OpenedDatabase_Serialize | OpenedDatabase_Deserialize;
 
 export type OpenedDatabase_Deserialize = {
-	/**  File name without folders, for the title bar. */
+	/**  File name or connection name, for the title bar. */
 	name: string,
-	/**  The full path; also the key for the recent list. */
+	/**  The full path of a file (also the key for the recent list) or `connection:<id>`. */
 	source: string,
-	kind: FileKind,
+	kind: DbKind,
 	schema: Schema_Deserialize,
 	/**  Tables the user moved by hand; the rest come from the automatic layout. */
 	positions: TablePosition[],
+	/**  Servers only: version, encryption and write access found at connect time. */
+	server?: ServerInfo | null,
+	/**  Shown for as long as the connection is open. */
+	warnings: ConnectionWarning[],
 };
 
 export type OpenedDatabase_Serialize = {
-	/**  File name without folders, for the title bar. */
+	/**  File name or connection name, for the title bar. */
 	name: string,
-	/**  The full path; also the key for the recent list. */
+	/**  The full path of a file (also the key for the recent list) or `connection:<id>`. */
 	source: string,
-	kind: FileKind,
+	kind: DbKind,
 	schema: Schema_Serialize,
 	/**  Tables the user moved by hand; the rest come from the automatic layout. */
 	positions: TablePosition[],
+	/**  Servers only: version, encryption and write access found at connect time. */
+	server: ServerInfo | null,
+	/**  Shown for as long as the connection is open. */
+	warnings: ConnectionWarning[],
 };
+
+/**
+ *  A password typed in the interface. It crosses the IPC boundary once, when a connection is
+ *  saved or tested, and goes straight into a `SecretString`: never kept as a plain `String`.
+ */
+export type PasswordInput = string;
 
 export type PositiveCost = number | null;
 
@@ -467,6 +533,18 @@ export type Schema_Serialize = {
 	relations: Relation_Serialize[],
 };
 
+export type ServerEngine = "postgres" | "mysql";
+
+/**  What the app learns about a server when it connects. */
+export type ServerInfo = {
+	version: string,
+	/**  Traffic is encrypted. */
+	encrypted: boolean,
+	/**  The certificate and the host name were verified. */
+	verified: boolean,
+	write_access: WriteAccess,
+};
+
 export type Severity = "error" | "warning";
 
 export type Table = Table_Serialize | Table_Deserialize;
@@ -548,3 +626,45 @@ export type TextSpan = {
 };
 
 export type Theme = "system" | "light" | "dark";
+
+export type TlsMode = 
+/**
+ *  Remote hosts: TLS required, certificate and host name verified. This machine: TLS if the
+ *  server offers it, plain otherwise, since the traffic never leaves the computer.
+ */
+"auto" | 
+/**  TLS required and verified, local hosts included. */
+"verify" | 
+/**
+ *  Encrypted but the certificate is not checked: protects from eavesdropping, not from a
+ *  server pretending to be another. Shown with a permanent warning.
+ */
+"no_verify" | 
+/**  No encryption. Shown with a permanent warning for remote hosts. */
+"disabled";
+
+export type TlsSettings = TlsSettings_Serialize | TlsSettings_Deserialize;
+
+export type TlsSettings_Deserialize = {
+	mode: TlsMode,
+	/**  A CA certificate (PEM) to trust besides the system ones, for private CAs. */
+	ca_file?: string | null,
+	/**  Client certificate and key (PEM) for servers that require mutual TLS. */
+	client_cert_file?: string | null,
+	client_key_file?: string | null,
+};
+
+export type TlsSettings_Serialize = {
+	mode: TlsMode,
+	/**  A CA certificate (PEM) to trust besides the system ones, for private CAs. */
+	ca_file: string | null,
+	/**  Client certificate and key (PEM) for servers that require mutual TLS. */
+	client_cert_file: string | null,
+	client_key_file: string | null,
+};
+
+export type WriteAccess = {
+	can_write: boolean,
+	/**  What the user may do beyond reading, in a few words each. */
+	reasons: string[],
+};

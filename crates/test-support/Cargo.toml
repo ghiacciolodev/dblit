@@ -1,6 +1,6 @@
 [package]
 name = "dblit-test-support"
-description = "Sample databases for development, tests and the evaluation set"
+description = "Sample databases, development certificates and local environment for dblit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "seed"
-path = "src/bin/seed.rs"
+name = "dev"
+path = "src/bin/dev.rs"
 
 [dependencies]
 anyhow.workspace = true
+clap.workspace = true
 duckdb.workspace = true
+getrandom.workspace = true
+rcgen.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 

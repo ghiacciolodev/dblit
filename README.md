@@ -7,7 +7,33 @@ it, and answers questions in natural language with an agent that writes and runs
 Everything runs on your computer. The only external service is the language model API, and only
 if you choose it over a local model.
 
-> Status: early development. Nothing here is usable yet.
+> Status: early development. It opens SQLite and DuckDB files and connects to PostgreSQL and
+> MySQL; the natural-language agent is not there yet.
+
+## Using a read-only database user
+
+dblit refuses to write on its own, but the safest setup is a user that cannot write at all. dblit
+warns when it connects with a user that could.
+
+PostgreSQL (repeat the `GRANT USAGE` and `GRANT SELECT` lines for every schema you want to see):
+
+```sql
+CREATE ROLE dblit_reader LOGIN PASSWORD 'choose-a-password';
+GRANT CONNECT ON DATABASE mydb TO dblit_reader;
+GRANT USAGE ON SCHEMA public TO dblit_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO dblit_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO dblit_reader;
+```
+
+MySQL and MariaDB:
+
+```sql
+CREATE USER 'dblit_reader'@'%' IDENTIFIED BY 'choose-a-password';
+GRANT SELECT, SHOW VIEW ON mydb.* TO 'dblit_reader'@'%';
+```
+
+Remote servers need TLS with a valid certificate by default; for a private CA, add its
+certificate in the connection's settings.
 
 ## Principles
 
@@ -25,7 +51,8 @@ Requirements: [Rust](https://rustup.rs) (the exact version installs itself from
 [Tauri system dependencies](https://tauri.app/start/prerequisites/) for your platform.
 
 ```sh
-just setup   # install frontend dependencies
+just setup   # dependencies, .env with random passwords, dev certificates, sample data
+just db-up   # PostgreSQL and MySQL with the sample data, in Docker (optional)
 just dev     # run the app with live reload
 just ci      # everything CI checks: formatting, lints, tests
 ```

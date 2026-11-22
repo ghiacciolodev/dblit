@@ -3,7 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { App } from './app';
 import { COMMANDS, Commands } from './core/ipc/commands';
 import { LAYOUT_ENGINE } from './features/schema-diagram/layout-engine';
-import { fakeCommands, fakeLayout, settle, snapshot } from './testing/fixtures';
+import { ConnectionWarning } from './core/ipc/types';
+import { fakeCommands, fakeLayout, opened, serverInfo, settle, snapshot } from './testing/fixtures';
 
 async function render(commands: Commands) {
   TestBed.configureTestingModule({
@@ -29,14 +30,21 @@ async function step(fixture: { detectChanges(): void }) {
   fixture.detectChanges();
 }
 
+function openedWith(warnings: ConnectionWarning[]) {
+  return fakeCommands({
+    currentDatabase: async () => ({ ...opened, kind: 'postgres', server: serverInfo, warnings }),
+  });
+}
+
 describe('App', () => {
   afterEach(() => document.documentElement.removeAttribute('data-theme'));
 
-  it('shows the version and invites to open a file', async () => {
+  it('shows the version, files and saved connections', async () => {
     const { el } = await render(fakeCommands());
 
     expect(el.querySelector('.version')?.textContent).toContain('1.2.3');
-    expect(el.querySelector('.empty button')).not.toBeNull();
+    expect(el.textContent).toContain('Open file...');
+    expect(el.textContent).toContain('Shop on Postgres');
   });
 
   it('applies the theme chosen in the configuration', async () => {
@@ -84,13 +92,13 @@ describe('App', () => {
       }),
     );
 
-    expect(el.querySelector('.recent')?.textContent).toContain('shop.sqlite');
+    expect(el.querySelector('app-start-screen')?.textContent).toContain('shop.sqlite');
   });
 
   it('opens a file and shows the diagram, the editor and the results area', async () => {
     const { fixture, el } = await render(fakeCommands());
 
-    (el.querySelector('.empty button') as HTMLButtonElement).click();
+    (el.querySelector('#files-title ~ button') as HTMLButtonElement).click();
     await step(fixture);
 
     expect(el.querySelector('.db')?.textContent).toContain('shop.sqlite');
@@ -98,5 +106,15 @@ describe('App', () => {
     expect(titles).toEqual(['customers', 'orders', 'products']);
     expect(el.querySelector('app-sql-editor')).not.toBeNull();
     expect(el.querySelector('app-results-table')).not.toBeNull();
+  });
+
+  it('keeps connection warnings visible while the database is open', async () => {
+    const { el } = await render(
+      openedWith([{ kind: 'not_encrypted' }, { kind: 'can_write', reasons: ['INSERT'] }]),
+    );
+
+    const text = el.textContent ?? '';
+    expect(text).toContain('Not encrypted');
+    expect(text).toContain('This user can also write (INSERT)');
   });
 });

@@ -1,0 +1,69 @@
+# Databases for local development. The app itself runs natively, never in a container.
+# Start with `just db-up`; `just db-up-all` adds the TLS profile.
+name: dblit-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: dblit_admin
+      POSTGRES_PASSWORD: ${DEV_PG_ADMIN_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RO_PASSWORD: ${DEV_PG_RO_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RW_PASSWORD: ${DEV_PG_RW_PASSWORD:?missing in .env, run just setup}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    # Published on loopback only: these databases have known users and must not be reachable
+    # from the network.
+    ports: ["127.0.0.1:${DEV_PG_PORT:-54320}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dblit_admin -d shop"]
+      interval: 3s
+      retries: 30
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_ROOT_PASSWORD: ${DEV_MYSQL_ROOT_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RO_PASSWORD: ${DEV_MYSQL_RO_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RW_PASSWORD: ${DEV_MYSQL_RW_PASSWORD:?missing in .env, run just setup}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:${DEV_MYSQL_PORT:-33060}:3306"]
+    healthcheck:
+      # Ready only once the init scripts ran, which is when the read-only user exists.
+      test: ["CMD-SHELL", "mysql -udblit_ro -p\"$$DBLIT_RO_PASSWORD\" -e 'SELECT 1 FROM shop.resi LIMIT 1'"]
+      interval: 3s
+      retries: 60
+
+  postgres-tls:
+    profiles: [tls]
+    image: postgres:17-alpine
+    # Postgres refuses a private key that others can read, and a Windows bind mount cannot set
+    # ownership or permissions, so the script copies the certificates in and fixes them.
+    entrypoint: ["/bin/sh", "/scripts/start-tls.sh"]
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: dblit_admin
+      POSTGRES_PASSWORD: ${DEV_PG_ADMIN_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RO_PASSWORD: ${DEV_PG_RO_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RW_PASSWORD: ${DEV_PG_RW_PASSWORD:?missing in .env, run just setup}
+    volumes:
+      - pg-tls-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./certs:/certs-src:ro
+      - ./scripts/start-tls.sh:/scripts/start-tls.sh:ro
+      - ./postgres/pg_hba_tls.conf:/etc/postgresql/pg_hba.conf:ro
+    ports: ["127.0.0.1:${DEV_PG_TLS_PORT:-54321}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dblit_admin -d shop"]
+      interval: 3s
+      retries: 30
+
+volumes:
+  pg-data:
+  mysql-data:
+  pg-tls-data:

@@ -1,0 +1,210 @@
+<form class="form" (submit)="$event.preventDefault(); save(false)">
+  <h2>
+    @if (isNew()) {
+      <ng-container i18n="@@connection.new">New connection</ng-container>
+    } @else {
+      <ng-container i18n="@@connection.edit">Edit connection</ng-container>
+    }
+  </h2>
+
+  <div class="grid">
+    <label for="c-name" i18n="@@connection.name">Name</label>
+    <input id="c-name" [value]="draft().name" (input)="set('name', text($event))" required />
+
+    <label for="c-engine" i18n="@@connection.engine">Database</label>
+    <select id="c-engine" [value]="draft().engine" (change)="setEngine($any(text($event)))">
+      <option value="postgres">PostgreSQL</option>
+      <option value="mysql">MySQL / MariaDB</option>
+    </select>
+
+    <label for="c-host" i18n="@@connection.host">Host</label>
+    <span class="row">
+      <input
+        id="c-host"
+        class="grow"
+        [value]="draft().host"
+        (input)="set('host', text($event))"
+        autocomplete="off"
+        spellcheck="false"
+        required
+      />
+      <label for="c-port" class="inline" i18n="@@connection.port">Port</label>
+      <input
+        id="c-port"
+        class="port"
+        type="number"
+        min="1"
+        max="65535"
+        [value]="draft().port"
+        (input)="setPort(text($event))"
+        required
+      />
+    </span>
+
+    <label for="c-db" i18n="@@connection.database">Database name</label>
+    <input
+      id="c-db"
+      [value]="draft().database"
+      (input)="set('database', text($event))"
+      spellcheck="false"
+      required
+    />
+
+    <label for="c-user" i18n="@@connection.user">User</label>
+    <input
+      id="c-user"
+      [value]="draft().username"
+      (input)="set('username', text($event))"
+      autocomplete="off"
+      spellcheck="false"
+      required
+    />
+
+    <label for="c-password" i18n="@@connection.password">Password</label>
+    <span class="stack">
+      <input
+        id="c-password"
+        type="password"
+        autocomplete="new-password"
+        [value]="password() ?? ''"
+        (input)="setPassword(text($event))"
+        [placeholder]="isNew() ? '' : unchanged"
+      />
+      <small class="hint" i18n="@@connection.passwordHint"
+        >Kept in the system keychain, never in dblit's files.</small
+      >
+    </span>
+
+    <label for="c-tls" i18n="@@connection.tls">Encryption</label>
+    <span class="stack">
+      <select id="c-tls" [value]="draft().tls.mode" (change)="setTlsMode($any(text($event)))">
+        <option value="auto" i18n="@@tls.auto">Automatic (recommended)</option>
+        <option value="verify" i18n="@@tls.verify">Always verify</option>
+        <option value="no_verify" i18n="@@tls.noVerify">Encrypt without verifying</option>
+        <option value="disabled" i18n="@@tls.disabled">No encryption</option>
+      </select>
+      <small
+        class="hint"
+        [class.danger]="
+          draft().tls.mode === 'no_verify' || (draft().tls.mode === 'disabled' && !isLocal())
+        "
+      >
+        @switch (draft().tls.mode) {
+          @case ('auto') {
+            @if (isLocal()) {
+              <ng-container i18n="@@tls.autoLocal"
+                >This computer: encrypted if the server offers it.</ng-container
+              >
+            } @else {
+              <ng-container i18n="@@tls.autoRemote"
+                >Remote server: encryption required, certificate and host name
+                verified.</ng-container
+              >
+            }
+          }
+          @case ('verify') {
+            <ng-container i18n="@@tls.verifyHint"
+              >Encryption required, certificate and host name verified.</ng-container
+            >
+          }
+          @case ('no_verify') {
+            <ng-container i18n="@@tls.noVerifyHint"
+              >Encrypted, but anyone in the middle could pose as the server.</ng-container
+            >
+          }
+          @case ('disabled') {
+            <ng-container i18n="@@tls.disabledHint"
+              >Data and password travel in clear text.</ng-container
+            >
+          }
+        }
+      </small>
+    </span>
+  </div>
+
+  <details class="advanced">
+    <summary i18n="@@connection.certificates">Certificates</summary>
+    <div class="grid">
+      @for (field of certificateFields; track field.key) {
+        <span>{{ field.label }}</span>
+        <span class="row">
+          <span class="file" [title]="draft().tls[field.key] ?? ''">
+            {{ fileName(draft().tls[field.key]) || notSet }}
+          </span>
+          <button type="button" (click)="pick(field.key)" i18n="@@connection.choose">
+            Choose...
+          </button>
+          @if (draft().tls[field.key]) {
+            <button type="button" (click)="clear(field.key)" i18n="@@connection.clear">
+              Clear
+            </button>
+          }
+        </span>
+      }
+    </div>
+  </details>
+
+  <div class="result" aria-live="polite">
+    @switch (test().status) {
+      @case ('testing') {
+        <span class="muted" i18n="@@connection.testing">Connecting...</span>
+      }
+      @case ('failed') {
+        @if (test(); as t) {
+          @if (t.status === 'failed') {
+            <span class="danger">{{ t.message }}</span>
+          }
+        }
+      }
+      @case ('ok') {
+        @if (test(); as t) {
+          @if (t.status === 'ok') {
+            <span class="ok" i18n="@@connection.ok">Connected: version {{ t.info.version }}</span>
+            <span [class.danger]="!t.info.encrypted && !isLocal()">
+              @if (t.info.verified) {
+                <ng-container i18n="@@connection.verified">encrypted and verified</ng-container>
+              } @else if (t.info.encrypted) {
+                <ng-container i18n="@@connection.encrypted">encrypted, not verified</ng-container>
+              } @else {
+                <ng-container i18n="@@connection.plain">not encrypted</ng-container>
+              }
+            </span>
+            @if (t.info.write_access.can_write) {
+              <span class="warn" i18n="@@connection.canWrite"
+                >this user can write ({{ t.info.write_access.reasons.join(', ') }}); dblit stays
+                read-only, but a read-only user is safer</span
+              >
+            } @else {
+              <span class="ok" i18n="@@connection.readOnly">read-only user</span>
+            }
+          }
+        }
+      }
+    }
+    @if (saveError(); as error) {
+      <span class="danger" role="alert">{{ error }}</span>
+    }
+  </div>
+
+  <div class="actions">
+    <button type="button" (click)="cancelled.emit()" i18n="@@connection.cancel">Cancel</button>
+    <button
+      type="button"
+      (click)="runTest()"
+      [disabled]="!canSave() || test().status === 'testing'"
+      i18n="@@connection.test"
+    >
+      Test
+    </button>
+    <button type="submit" [disabled]="!canSave() || saving()" i18n="@@connection.save">Save</button>
+    <button
+      type="button"
+      class="primary"
+      (click)="save(true)"
+      [disabled]="!canSave() || saving()"
+      i18n="@@connection.saveConnect"
+    >
+      Save and connect
+    </button>
+  </div>
+</form>

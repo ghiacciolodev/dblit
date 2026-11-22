@@ -239,7 +239,7 @@ async fn read_row_estimates(
 
 #[cfg(test)]
 mod tests {
-    use crate::connect::FileDatabase;
+    use crate::connect::Database;
     use crate::schema::{TableKind, introspect};
     use crate::test_support::{SHOP_SQL, sqlite_fixture};
 
@@ -247,7 +247,7 @@ mod tests {
     async fn reads_tables_keys_indexes_and_relations() {
         let dir = tempfile::tempdir().unwrap();
         let path = sqlite_fixture(dir.path(), SHOP_SQL).await;
-        let db = FileDatabase::open(&path).await.unwrap();
+        let db = Database::open_file(&path).await.unwrap();
         let schema = introspect(&db).await.unwrap();
 
         let ids: Vec<_> = schema.tables.iter().map(|t| t.id.as_str()).collect();
@@ -284,7 +284,7 @@ mod tests {
              CREATE TABLE b (a_code TEXT REFERENCES a);",
         )
         .await;
-        let db = FileDatabase::open(&path).await.unwrap();
+        let db = Database::open_file(&path).await.unwrap();
         let schema = introspect(&db).await.unwrap();
         assert_eq!(schema.relations[0].to_columns, ["code"]);
     }
@@ -301,7 +301,7 @@ mod tests {
              ANALYZE;",
         )
         .await;
-        let db = FileDatabase::open(&path).await.unwrap();
+        let db = Database::open_file(&path).await.unwrap();
         let schema = introspect(&db).await.unwrap();
         assert_eq!(schema.table("t").unwrap().estimated_rows, Some(30.0));
     }

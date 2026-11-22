@@ -10,6 +10,9 @@ export type {
   CommandError,
   ConfigSnapshot_Serialize as ConfigSnapshot,
   ConfigWarning_Serialize as ConfigWarning,
+  ConnectionProfile_Serialize as ConnectionProfile,
+  ConnectionWarning,
+  DbKind,
   Decision,
   Diagnostic_Serialize as Diagnostic,
   HistoryEntry_Serialize as HistoryEntry,
@@ -21,11 +24,14 @@ export type {
   Relation_Serialize as Relation,
   ResultColumn,
   Schema_Serialize as Schema,
+  ServerEngine,
+  ServerInfo,
   Severity,
   Table_Serialize as Table,
   TablePosition,
   TableUse_Serialize as TableUse,
   Theme,
+  TlsMode,
 } from './bindings';
 
 /** Commands reject with a CommandError; anything else is a Tauri-level failure. */

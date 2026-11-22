@@ -25,10 +25,7 @@ fn table(namespace: Option<&str>, name: &str, columns: &[&str]) -> Table {
 }
 
 fn shop(dialect: Dialect) -> Schema {
-    let ns = match dialect {
-        Dialect::Sqlite => None,
-        Dialect::Duckdb => Some("main"),
-    };
+    let ns = dialect.default_namespace();
     let id = |t: &str| crate::schema::table_id(ns, t);
     Schema {
         dialect,
@@ -270,6 +267,26 @@ fn duckdb_names_and_lambdas() {
         columns(&f),
         [("main.orders.total".into(), ColumnRole::Selected)]
     );
+}
+
+#[test]
+fn postgres_schemas_and_mysql_names() {
+    let pg = shop(Dialect::Postgres);
+    let f = analyze(
+        "SELECT o.total FROM public.orders o JOIN customers c ON c.id = o.customer_id",
+        &pg,
+    );
+    assert_eq!(kinds(&f), Vec::new(), "{:?}", f.diagnostics);
+    assert_eq!(
+        table_ids(&f),
+        [Some("public.orders"), Some("public.customers")]
+    );
+    assert_eq!(f.joins[0].relation, Some(0));
+
+    let mysql = shop(Dialect::Mysql);
+    let f = analyze("SELECT `name` FROM `customers` WHERE id = 1", &mysql);
+    assert_eq!(kinds(&f), Vec::new(), "{:?}", f.diagnostics);
+    assert_eq!(columns(&f)[0].0, "customers.name");
 }
 
 #[test]

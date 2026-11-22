@@ -11,6 +11,7 @@ pub mod exec;
 pub mod guard;
 pub mod paths;
 pub mod schema;
+pub mod secrets;
 pub mod store;
 
 #[cfg(test)]

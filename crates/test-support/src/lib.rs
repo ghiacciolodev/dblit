@@ -13,7 +13,12 @@
 mod rng;
 mod shop;
 
-pub use shop::{CUSTOMERS, ORDERS, PRODUCTS, Shop, generate, write_duckdb, write_sqlite};
+pub use shop::{
+    CUSTOMERS, ORDERS, PRODUCTS, Server, Shop, generate, sql_dump, write_duckdb, write_sqlite,
+};
+
+pub mod certs;
+pub mod devenv;
 
 /// Seed used for the committed evaluation answers. Changing it invalidates them.
 pub const SHOP_SEED: u64 = 20_261_122;

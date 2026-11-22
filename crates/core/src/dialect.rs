@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub enum Dialect {
     Sqlite,
     Duckdb,
+    Postgres,
+    Mysql,
 }
 
 impl Dialect {
@@ -15,15 +17,27 @@ impl Dialect {
         match self {
             Self::Sqlite => Box::new(sqlparser::dialect::SQLiteDialect {}),
             Self::Duckdb => Box::new(sqlparser::dialect::DuckDbDialect {}),
+            Self::Postgres => Box::new(sqlparser::dialect::PostgreSqlDialect {}),
+            Self::Mysql => Box::new(sqlparser::dialect::MySqlDialect {}),
         }
     }
 
-    /// Whether unquoted identifiers match regardless of case. Both file engines fold them, and
-    /// SQLite ignores case even for quoted names.
+    /// Whether names match regardless of case. SQLite and DuckDB ignore case; Postgres folds
+    /// unquoted names to lower case, and almost every schema is lower case; MySQL ignores case for
+    /// columns and, on most installations, for tables. Treating all four as case-insensitive costs
+    /// only the rare schema with two tables differing in case.
     #[must_use]
     pub fn case_insensitive_identifiers(self) -> bool {
+        true
+    }
+
+    /// Where an unqualified table name is looked up first when several namespaces have it.
+    #[must_use]
+    pub fn default_namespace(self) -> Option<&'static str> {
         match self {
-            Self::Sqlite | Self::Duckdb => true,
+            Self::Duckdb => Some("main"),
+            Self::Postgres => Some("public"),
+            Self::Sqlite | Self::Mysql => None,
         }
     }
 }

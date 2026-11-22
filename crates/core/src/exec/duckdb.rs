@@ -200,7 +200,7 @@ mod tests {
 
     use tokio_util::sync::CancellationToken;
 
-    use crate::connect::FileDatabase;
+    use crate::connect::Database;
     use crate::dialect::Dialect;
     use crate::exec::{Cell, CellKind, run};
     use crate::guard::{GuardContext, guard};
@@ -210,7 +210,7 @@ mod tests {
     async fn engine_specific_types_are_readable() {
         let dir = tempfile::tempdir().unwrap();
         let path = duckdb_fixture(dir.path(), "CREATE TABLE t (a INT);");
-        let db = FileDatabase::open(&path).await.unwrap();
+        let db = Database::open_file(&path).await.unwrap();
         let q = guard(
             "SELECT DATE '2024-02-29' AS d, TIMESTAMP '2024-02-29 12:00:00' AS ts, \
              CAST(0.10 AS DECIMAL(5, 2)) AS money, [1, 2] AS list, \

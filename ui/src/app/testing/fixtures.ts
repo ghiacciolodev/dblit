@@ -3,6 +3,8 @@ import {
   AppInfo,
   ColumnRole,
   ConfigSnapshot,
+  ConnectionProfile,
+  ServerInfo,
   OpenedDatabase,
   QueryFootprint,
   QueryResult,
@@ -107,6 +109,26 @@ export const opened: OpenedDatabase = {
   kind: 'sqlite',
   schema: shop,
   positions: [],
+  server: null,
+  warnings: [],
+};
+
+export const connection: ConnectionProfile = {
+  id: 'c1',
+  name: 'Shop on Postgres',
+  engine: 'postgres',
+  host: 'localhost',
+  port: 54320,
+  database: 'shop',
+  username: 'dblit_ro',
+  tls: { mode: 'auto', ca_file: null, client_cert_file: null, client_key_file: null },
+};
+
+export const serverInfo: ServerInfo = {
+  version: '17.2',
+  encrypted: false,
+  verified: false,
+  write_access: { can_write: false, reasons: [] },
 };
 
 export function footprint(
@@ -175,6 +197,18 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     saveTablePosition: async () => null,
     resetLayout: async () => null,
     decideRelation: async () => shop,
+    listConnections: async () => [connection],
+    saveConnection: async (profile) =>
+      ({ ...connection, ...profile, id: profile.id || 'new-id' }) as ConnectionProfile,
+    deleteConnection: async () => null,
+    testConnection: async () => serverInfo,
+    openConnection: async () => ({
+      ...opened,
+      name: connection.name,
+      kind: 'postgres',
+      server: serverInfo,
+    }),
+    pickCertificate: async () => null,
     ...overrides,
   };
 }

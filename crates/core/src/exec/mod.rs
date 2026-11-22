@@ -1,6 +1,7 @@
 //! Running guarded queries: read-only, bounded in rows and time, cancellable.
 
 mod duckdb;
+mod server;
 mod sqlite;
 mod value;
 
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::connect::{Engine, FileDatabase};
+use crate::connect::{Database, Engine};
 use crate::guard::GuardedQuery;
 
 pub use value::{Cell, CellKind};
@@ -43,8 +44,18 @@ pub enum ExecError {
     Sqlite(sqlx::Error),
     #[error("{0}")]
     Duckdb(::duckdb::Error),
+    #[error("{}", server_message(.0))]
+    Server(sqlx::Error),
     #[error("the query stopped unexpectedly")]
     Interrupted,
+}
+
+/// Database errors carry the server's own message, which is what people need to fix the query.
+fn server_message(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(db) => db.message().to_owned(),
+        other => other.to_string(),
+    }
 }
 
 /// How a run was stopped, shared with the engine-side hooks that do the stopping.
@@ -60,7 +71,7 @@ enum Stop {
 ///
 /// Fails when the engine reports an error, the token is cancelled or the timeout expires.
 pub async fn run(
-    db: &FileDatabase,
+    db: &Database,
     query: &GuardedQuery,
     timeout: Duration,
     cancel: &CancellationToken,
@@ -69,6 +80,8 @@ pub async fn run(
     let mut result = match db.engine() {
         Engine::Sqlite(pool) => sqlite::run(pool, query, timeout, cancel).await?,
         Engine::Duckdb(handle) => duckdb::run(handle, query, timeout, cancel).await?,
+        Engine::Postgres(pool) => server::run_postgres(pool, query, timeout, cancel).await?,
+        Engine::Mysql(pool) => server::run_mysql(pool, query, timeout, cancel).await?,
     };
     result.elapsed_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
     Ok(result)
@@ -145,7 +158,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::connect::FileDatabase;
+    use crate::connect::Database;
     use crate::dialect::Dialect;
     use crate::guard::{GuardContext, guard};
     use crate::test_support::{duckdb_fixture, sqlite_fixture};
@@ -162,12 +175,12 @@ mod tests {
         guard(sql, &GuardContext { dialect, max_rows }).unwrap()
     }
 
-    async fn both() -> (tempfile::TempDir, FileDatabase, FileDatabase) {
+    async fn both() -> (tempfile::TempDir, Database, Database) {
         let dir = tempfile::tempdir().unwrap();
         let sqlite = sqlite_fixture(dir.path(), DATA).await;
         let duck = duckdb_fixture(dir.path(), DATA);
-        let a = FileDatabase::open(&sqlite).await.unwrap();
-        let b = FileDatabase::open(&duck).await.unwrap();
+        let a = Database::open_file(&sqlite).await.unwrap();
+        let b = Database::open_file(&duck).await.unwrap();
         (dir, a, b)
     }
 

@@ -41,6 +41,8 @@ pub struct GenerateRequest {
     /// keeps a small model from answering in a format of its own.
     pub format: serde_json::Value,
     pub max_output_tokens: u32,
+    /// 0 gives the same answer to the same question; a little more helps a model out of a loop.
+    pub temperature: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

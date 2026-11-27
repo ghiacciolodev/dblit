@@ -283,8 +283,7 @@ impl Ollama {
             "format": request.format,
             "keep_alive": format!("{}m", self.settings.keep_alive_minutes),
             "options": {
-                // The same question should give the same query: easier to trust and to evaluate.
-                "temperature": 0,
+                "temperature": request.temperature,
                 "seed": 7,
                 "num_ctx": self.settings.context_tokens,
                 "num_predict": request.max_output_tokens,

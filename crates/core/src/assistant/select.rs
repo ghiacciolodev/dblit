@@ -5,7 +5,11 @@
 //! gives `order` and `lines`). The comparison tolerates the endings that change between singular
 //! and plural or between Italian and English forms (`cliente`, `clienti`, `client_id`). Tables
 //! that connect the matched ones through relations are then added, so the model can write the
-//! joins.
+//! joins, and the tables the matched ones point to, because a value in the question (a city, a
+//! category) usually lives in one of them.
+//!
+//! Schemas and questions are often in different languages: an Italian schema asked about in
+//! English. A short list of common business words bridges the two.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -18,6 +22,7 @@ const COLUMN_MATCH: u32 = 1;
 const MAX_BRIDGE: usize = 3;
 
 /// Words that carry no meaning about the schema, in the two languages the app speaks.
+#[rustfmt::skip]
 const STOPWORDS: &[&str] = &[
     // Italian
     "che", "chi", "con", "per", "del", "dei", "degli", "della", "delle", "dello", "dal", "dalla",
@@ -26,12 +31,33 @@ const STOPWORDS: &[&str] = &[
     "come", "dove", "quando", "mostra", "mostrami", "elenca", "elencami", "dammi", "trova",
     "tutti", "tutte", "tutto", "più", "meno", "anche", "non", "ogni", "hanno", "dopo", "prima",
     "tra", "fra", "sul", "sulla", "sui", "loro", "suo", "sua", "suoi", "sue", "questo", "questa",
-    "quelli", "ciascun", "ciascuno", "ciascuna", "voglio", "vorrei", // English
+    "quelli", "ciascun", "ciascuno", "ciascuna", "voglio", "vorrei",
+    // English
     "the", "and", "for", "with", "from", "that", "which", "what", "who", "whom", "how", "many",
     "much", "show", "list", "give", "find", "all", "are", "was", "were", "each", "per", "have",
     "has", "had", "their", "its", "most", "least", "than", "more", "less", "into", "over", "under",
     "between", "after", "before", "there", "this", "these", "those", "any", "every", "did", "does",
     "want", "please",
+];
+
+/// English and Italian forms of the words business schemas are made of. Matching is by
+/// [`similar`], so plurals and small spelling changes are covered.
+#[rustfmt::skip]
+const SYNONYMS: &[(&str, &str)] = &[
+    ("customer", "cliente"), ("client", "cliente"), ("order", "ordine"), ("product", "prodotto"),
+    ("item", "articolo"), ("category", "categoria"), ("country", "paese"), ("nation", "nazione"),
+    ("city", "citta"), ("town", "comune"), ("region", "regione"), ("province", "provincia"),
+    ("address", "indirizzo"), ("return", "reso"), ("refund", "rimborso"), ("price", "prezzo"),
+    ("quantity", "quantita"), ("amount", "importo"), ("total", "totale"), ("revenue", "fatturato"),
+    ("sales", "vendite"), ("sale", "vendita"), ("invoice", "fattura"), ("payment", "pagamento"),
+    ("supplier", "fornitore"), ("vendor", "fornitore"), ("employee", "dipendente"),
+    ("user", "utente"), ("store", "negozio"), ("shop", "negozio"), ("warehouse", "magazzino"),
+    ("stock", "giacenza"), ("shipment", "spedizione"), ("delivery", "consegna"),
+    ("channel", "canale"), ("status", "stato"), ("reason", "motivo"), ("date", "data"),
+    ("year", "anno"), ("month", "mese"), ("name", "nome"), ("surname", "cognome"),
+    ("line", "riga"), ("discount", "sconto"), ("account", "conto"), ("company", "azienda"),
+    ("department", "reparto"), ("course", "corso"), ("student", "studente"),
+    ("teacher", "docente"), ("book", "libro"), ("author", "autore"), ("loan", "prestito"),
 ];
 
 /// The tables to show the model, most relevant first, as positions in `schema.tables`.
@@ -77,6 +103,15 @@ pub fn choose(schema: &Schema, question: &str, max_tables: usize) -> Vec<usize> 
         return by_degree;
     }
     connect(&graph, &mut chosen, max_tables);
+    let matched: Vec<usize> = scored.iter().map(|&(i, _)| i).collect();
+    for target in matched.iter().flat_map(|&i| graph.targets(i)) {
+        if chosen.len() >= max_tables {
+            break;
+        }
+        if !chosen.contains(&target) {
+            chosen.push(target);
+        }
+    }
     chosen
 }
 
@@ -104,6 +139,8 @@ fn connect(graph: &Graph, chosen: &mut Vec<usize>, max_tables: usize) {
 /// Relations as an undirected graph: a join works in both directions.
 struct Graph {
     edges: HashMap<usize, Vec<usize>>,
+    /// Tables each table points to with a foreign key.
+    outgoing: HashMap<usize, Vec<usize>>,
 }
 
 impl Graph {
@@ -115,6 +152,7 @@ impl Graph {
             .map(|(i, t)| (t.id.as_str(), i))
             .collect();
         let mut edges: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut outgoing: HashMap<usize, Vec<usize>> = HashMap::new();
         for relation in &schema.relations {
             let (Some(&a), Some(&b)) = (
                 index.get(relation.from_table.as_str()),
@@ -125,9 +163,14 @@ impl Graph {
             if a != b {
                 edges.entry(a).or_default().push(b);
                 edges.entry(b).or_default().push(a);
+                outgoing.entry(a).or_default().push(b);
             }
         }
-        Self { edges }
+        Self { edges, outgoing }
+    }
+
+    fn targets(&self, table: usize) -> impl Iterator<Item = usize> + '_ {
+        self.outgoing.get(&table).into_iter().flatten().copied()
     }
 
     fn degree(&self, table: usize) -> usize {
@@ -174,11 +217,22 @@ fn question_words(question: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
     {
-        if word.chars().count() >= 3
-            && !STOPWORDS.contains(&word.as_str())
-            && !words.contains(&word)
-        {
-            words.push(word);
+        if word.chars().count() < 3 || STOPWORDS.contains(&word.as_str()) {
+            continue;
+        }
+        let translations = SYNONYMS.iter().filter_map(|&(en, it)| {
+            if similar(&word, en) {
+                Some(it)
+            } else if similar(&word, it) {
+                Some(en)
+            } else {
+                None
+            }
+        });
+        for candidate in std::iter::once(word.as_str()).chain(translations) {
+            if !words.iter().any(|w| w == candidate) {
+                words.push(candidate.to_owned());
+            }
         }
     }
     words
@@ -258,7 +312,7 @@ mod tests {
     fn stopwords_and_short_words_are_dropped() {
         assert_eq!(
             question_words("Quali sono i clienti di Roma?"),
-            ["clienti", "roma"]
+            ["clienti", "customer", "cliente", "roma"]
         );
     }
 }

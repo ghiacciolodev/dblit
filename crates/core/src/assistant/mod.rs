@@ -27,7 +27,7 @@ use crate::guard::{GuardContext, guard};
 use crate::llm::{GenerateRequest, LlmError, Message, Provider, Role};
 use crate::schema::Schema;
 
-use prompt::{Reply, ReplyKind};
+use prompt::Reply;
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -162,6 +162,9 @@ struct Conversation<'a> {
     chosen: Vec<usize>,
     messages: Vec<Message>,
     unsent: String,
+    /// Queries that already failed, normalised, to notice a model sending one back unchanged.
+    failed: Vec<String>,
+    temperature: f32,
 }
 
 impl<'a> Conversation<'a> {
@@ -179,6 +182,8 @@ impl<'a> Conversation<'a> {
             chosen: select::choose(schema, question, settings.max_tables),
             messages: Vec::new(),
             unsent: String::new(),
+            failed: Vec::new(),
+            temperature: 0.0,
         };
         conversation.open();
         conversation
@@ -219,11 +224,20 @@ impl<'a> Conversation<'a> {
             messages: self.messages.clone(),
             format: prompt::reply_schema(),
             max_output_tokens: self.settings.max_output_tokens,
+            temperature: self.temperature,
         }
     }
 
     fn add_repair(&mut self, problems: &[String], footprint: Option<&QueryFootprint>) {
-        let fix = prompt::repair(problems, self.schema, footprint);
+        let sql = self.last_reply().map_or_default(|r| normalise(&r.sql));
+        let repeated = !sql.is_empty() && self.failed.contains(&sql);
+        if !sql.is_empty() && !repeated {
+            self.failed.push(sql);
+        }
+        // The same deterministic prompt would produce the same mistake again; a little
+        // randomness is what gets a model out of the loop.
+        self.temperature = if repeated { 0.5 } else { 0.0 };
+        let fix = prompt::repair(problems, self.schema, footprint, repeated);
         self.unsent.clone_from(&fix);
         self.messages.push(Message::new(Role::User, fix));
     }
@@ -368,7 +382,13 @@ fn judge(
     join_warning_retried: &mut bool,
 ) -> Verdict {
     let schema = conversation.schema;
-    if reply.kind == ReplyKind::Question && !reply.question.trim().is_empty() {
+    // A reply with a query gets its query run even if it also asks something: small models add
+    // questions they do not need, and the result answers most of them. A "question" that only
+    // repeats the user's words is not one.
+    if reply.sql.trim().is_empty()
+        && !reply.question.trim().is_empty()
+        && normalise(&reply.question) != normalise(conversation.question)
+    {
         return Verdict::Done(Answer::Question {
             question: reply.question,
             plan: reply.plan,
@@ -542,6 +562,15 @@ async fn execute(
         sql: guarded.sql().to_owned(),
     });
     exec::run(db, &guarded, settings.statement_timeout, cancel).await
+}
+
+/// Whitespace and case do not make a different query.
+fn normalise(sql: &str) -> String {
+    sql.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end_matches(';')
+        .to_lowercase()
 }
 
 #[cfg(test)]

@@ -1,3 +1,6 @@
+mod ask;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Context;
@@ -18,6 +21,15 @@ enum Command {
     Config,
     /// Print where dblit keeps its configuration, data and logs.
     Paths,
+    /// Ask the assistant a question about a SQLite or DuckDB file, printing every step.
+    Ask {
+        /// The database file.
+        file: PathBuf,
+        question: String,
+        /// Ollama model to use instead of `llm.model`.
+        #[arg(long)]
+        model: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -38,7 +50,7 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
     let paths = AppPaths::resolve()?;
-    match cli.command {
+    match &cli.command {
         Command::Config => {
             let loaded = config::load(&paths.config_file);
             let rendered = toml::to_string_pretty(&loaded.config)
@@ -59,6 +71,24 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             println!("data:   {}", paths.data_dir.display());
             println!("logs:   {}", paths.log_dir.display());
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Ask {
+            file,
+            question,
+            model,
+        } => {
+            let loaded = config::load(&paths.config_file);
+            for warning in &loaded.warnings {
+                eprintln!("warning: {warning}");
+            }
+            let runtime = tokio::runtime::Runtime::new()?;
+            let answered =
+                runtime.block_on(ask::run(&loaded.config, file, model.as_deref(), question))?;
+            Ok(if answered {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            })
         }
     }
 }

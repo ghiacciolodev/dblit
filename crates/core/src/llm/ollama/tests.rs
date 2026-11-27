@@ -106,6 +106,7 @@ fn request(text: &str) -> GenerateRequest {
         ],
         format: json!({ "type": "object" }),
         max_output_tokens: 512,
+        temperature: 0.0,
     }
 }
 
@@ -158,7 +159,7 @@ async fn streams_a_reply_and_sends_the_settings() {
     assert_eq!(body["format"], json!({ "type": "object" }));
     assert_eq!(body["options"]["num_ctx"], 8192);
     assert_eq!(body["options"]["num_predict"], 512);
-    assert_eq!(body["options"]["temperature"], 0);
+    assert_eq!(body["options"]["temperature"], 0.0);
     assert_eq!(body["messages"][0]["role"], "system");
     assert_eq!(body["messages"][1]["content"], "hello");
 }

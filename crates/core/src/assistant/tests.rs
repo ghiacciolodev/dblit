@@ -69,7 +69,7 @@ impl Provider for Scripted {
 }
 
 fn query(plan: &str, sql: &str) -> serde_json::Value {
-    json!({ "kind": "query", "plan": plan, "sql": sql, "missing_tables": [], "question": "" })
+    json!({ "plan": plan, "sql": sql, "missing_tables": [], "question": "" })
 }
 
 const DATA: &str = "
@@ -210,7 +210,7 @@ async fn invalid_json_counts_as_an_attempt() {
 async fn a_clarifying_question_goes_back_to_the_user() {
     let fx = fixture().await;
     let model = Scripted::new(&[json!({
-        "kind": "question", "plan": "", "sql": "", "missing_tables": [],
+        "plan": "", "sql": "", "missing_tables": [],
         "question": "Per data dell'ordine o di spedizione?"
     })]);
     let (answer, _) = ask_with(&model, &fx, "ordini di marzo").await;
@@ -223,7 +223,7 @@ async fn a_clarifying_question_goes_back_to_the_user() {
 async fn a_missing_table_is_added_and_the_question_asked_again() {
     let fx = fixture().await;
     let model = Scripted::new(&[
-        json!({ "kind": "query", "plan": "", "sql": "", "missing_tables": ["order_lines"], "question": "" }),
+        json!({ "plan": "", "sql": "", "missing_tables": ["order_lines"], "question": "" }),
         query("", "SELECT SUM(quantity) FROM order_lines"),
     ]);
     let (answer, steps) = ask_with(&model, &fx, "customers").await;
@@ -283,6 +283,111 @@ async fn writes_are_refused_and_the_attempts_run_out() {
         "{problems:?}"
     );
     assert_eq!(model.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_repeated_query_is_called_out_and_the_temperature_rises() {
+    let fx = fixture().await;
+    let bad = "SELECT status FROM orders ORDER BY COUNT(*) DESC";
+    let model = Scripted::new(&[
+        query("", bad),
+        query("", &format!("{bad};")),
+        query(
+            "",
+            "SELECT status FROM orders GROUP BY status ORDER BY COUNT(*) DESC",
+        ),
+    ]);
+    let (answer, _) = ask_with(&model, &fx, "most common order status").await;
+
+    assert!(
+        matches!(answer, Answer::Query { attempts: 3, .. }),
+        "{answer:?}"
+    );
+    let requests = model.requests();
+    assert!(requests[1].temperature < 0.01);
+    assert!(
+        !requests[1]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("same query")
+    );
+    assert!(requests[2].temperature > 0.1);
+    assert!(
+        requests[2]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("same query")
+    );
+}
+
+#[tokio::test]
+async fn a_query_is_run_even_when_the_model_also_asks_something() {
+    let fx = fixture().await;
+    let model = Scripted::new(&[json!({
+        "plan": "", "sql": "SELECT COUNT(*) FROM customers",
+        "missing_tables": [], "question": "Do you want inactive customers too?"
+    })]);
+    let (answer, _) = ask_with(&model, &fx, "how many customers").await;
+    assert!(matches!(answer, Answer::Query { .. }), "{answer:?}");
+}
+
+#[tokio::test]
+async fn a_question_that_repeats_the_users_words_is_sent_back() {
+    let fx = fixture().await;
+    let model = Scripted::new(&[
+        json!({ "plan": "", "sql": "", "missing_tables": [], "question": "How many customers?" }),
+        query("", "SELECT COUNT(*) FROM customers"),
+    ]);
+    let (answer, _) = ask_with(&model, &fx, "how many  customers?").await;
+    assert!(
+        matches!(answer, Answer::Query { attempts: 2, .. }),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_english_question_finds_tables_named_in_italian() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = sqlite_fixture(
+        dir.path(),
+        "CREATE TABLE paesi (codice TEXT PRIMARY KEY, nome TEXT);
+         CREATE TABLE citta (id INTEGER PRIMARY KEY, nome TEXT, codice_paese TEXT REFERENCES paesi (codice));
+         CREATE TABLE clienti (id INTEGER PRIMARY KEY, nome TEXT, id_citta INTEGER REFERENCES citta (id));
+         CREATE TABLE prodotti (id INTEGER PRIMARY KEY, nome TEXT);",
+    )
+    .await;
+    let db = Database::open_file(&path).await.unwrap();
+    let schema = schema::introspect(&db).await.unwrap();
+    let names = |indices: Vec<usize>| -> Vec<String> {
+        indices
+            .into_iter()
+            .map(|i| schema.tables[i].name.clone())
+            .collect()
+    };
+
+    let chosen = names(select::choose(
+        &schema,
+        "Which country has the most customers?",
+        8,
+    ));
+    assert!(
+        chosen[..2].contains(&"paesi".to_owned()) && chosen[..2].contains(&"clienti".to_owned()),
+        "{chosen:?}"
+    );
+    assert!(chosen.contains(&"citta".to_owned()), "{chosen:?}");
+    assert!(!chosen.contains(&"prodotti".to_owned()), "{chosen:?}");
+
+    // A value such as a city name matches no table, but the table customers point to comes along.
+    let chosen = names(select::choose(
+        &schema,
+        "Quanti clienti abitano a Milano?",
+        8,
+    ));
+    assert_eq!(chosen, ["clienti", "citta"]);
 }
 
 #[tokio::test]

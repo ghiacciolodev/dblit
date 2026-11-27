@@ -13,6 +13,7 @@ publish = false
 dblit-core = { path = "crates/core" }
 
 anyhow = "1.0.104"
+bytes = "1.12.2"
 clap = { version = "4.6.9", features = ["derive"] }
 directories = "6.0.0"
 dotenvy = "0.15.7"
@@ -25,6 +26,8 @@ keyring = "4.2.0"
 getrandom = "0.3"
 proptest = "1"
 rcgen = "0.14.10"
+# No TLS: the only server it talks to is Ollama on this computer, over plain HTTP.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

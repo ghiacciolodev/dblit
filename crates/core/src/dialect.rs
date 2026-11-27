@@ -22,6 +22,17 @@ impl Dialect {
         }
     }
 
+    /// Name for people and for the model's instructions.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sqlite => "SQLite",
+            Self::Duckdb => "DuckDB",
+            Self::Postgres => "PostgreSQL",
+            Self::Mysql => "MySQL",
+        }
+    }
+
     /// Whether names match regardless of case. SQLite and DuckDB ignore case; Postgres folds
     /// unquoted names to lower case, and almost every schema is lower case; MySQL ignores case for
     /// columns and, on most installations, for tables. Treating all four as case-insensitive costs

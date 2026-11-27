@@ -1,9 +1,9 @@
 name: ci
 
+# Manual only for now: the account is short on Actions minutes, and `just ci` runs the same
+# checks locally. Restore the push and pull_request triggers to turn it back on.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

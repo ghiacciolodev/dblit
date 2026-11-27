@@ -5,7 +5,7 @@
 //! and where it came from, and that single key keeps its default.
 
 use std::fmt;
-use std::num::{NonZeroU8, NonZeroU32};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use figment::Figment;
@@ -75,51 +75,37 @@ pub enum Theme {
     Dark,
 }
 
+/// The local model that writes SQL. Only Ollama for now: nothing leaves the computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, deny_unknown_fields)]
 pub struct Llm {
-    pub provider: Provider,
+    pub url: HttpUrl,
     pub model: ModelName,
-    pub effort: Effort,
-    pub describe_model: ModelName,
-    pub ollama_url: HttpUrl,
-    /// Empty until the user picks a local model.
-    pub ollama_model: String,
+    /// Empty means the same model as `model`.
+    pub describe_model: String,
+    /// Sent to Ollama as `num_ctx`. Its own default is smaller and cuts long prompts silently.
+    pub context_tokens: ContextTokens,
+    /// Room for the schema in the prompt. Reading the prompt is the slow part on a CPU.
+    pub schema_budget_tokens: NonZeroU32,
+    pub max_repair_attempts: RepairAttempts,
+    /// How long Ollama keeps the model in memory after a question; loading it takes seconds.
+    pub keep_alive_minutes: u32,
 }
 
 impl Default for Llm {
     fn default() -> Self {
         Self {
-            provider: Provider::Anthropic,
-            model: ModelName("claude-opus-5-5".into()),
-            // Opus 5.5 defaults to medium on the API side too; stating it keeps the choice visible
-            // and lets the evaluation set move it deliberately.
-            effort: Effort::Medium,
-            describe_model: ModelName("claude-haiku-5-5".into()),
-            ollama_url: HttpUrl("http://127.0.0.1:11434".into()),
-            ollama_model: String::new(),
+            url: HttpUrl("http://127.0.0.1:11434".into()),
+            // Picked for an ordinary PC without a usable GPU: about 2.5 GB of RAM at Q4.
+            model: ModelName("qwen3:4b".into()),
+            describe_model: String::new(),
+            context_tokens: ContextTokens(8192),
+            schema_budget_tokens: NonZeroU32::new(4000).unwrap_or(NonZeroU32::MIN),
+            max_repair_attempts: RepairAttempts(2),
+            keep_alive_minutes: 10,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    #[default]
-    Anthropic,
-    Ollama,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    Low,
-    #[default]
-    Medium,
-    High,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,7 +114,6 @@ pub enum Effort {
 pub struct Limits {
     pub max_rows: NonZeroU32,
     pub statement_timeout_ms: NonZeroU32,
-    pub max_agent_steps: NonZeroU8,
     pub explain_cost_threshold: ExplainCostThreshold,
 }
 
@@ -137,7 +122,6 @@ impl Default for Limits {
         Self {
             max_rows: NonZeroU32::new(1000).unwrap_or(NonZeroU32::MIN),
             statement_timeout_ms: NonZeroU32::new(15_000).unwrap_or(NonZeroU32::MIN),
-            max_agent_steps: NonZeroU8::new(8).unwrap_or(NonZeroU8::MIN),
             explain_cost_threshold: ExplainCostThreshold::default(),
         }
     }
@@ -241,22 +225,86 @@ impl HttpUrl {
     }
 }
 
+/// Plain `http://` only: the model server is meant to run on this computer, and the client is
+/// built without TLS to stay small.
 impl TryFrom<String> for HttpUrl {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        let rest = value
-            .strip_prefix("http://")
-            .or_else(|| value.strip_prefix("https://"));
-        match rest {
-            Some(host) if !host.is_empty() && !host.starts_with('/') => Ok(Self(value)),
-            _ => Err("expected an http:// or https:// URL with a host".into()),
+        match value.strip_prefix("http://") {
+            Some(host) if !host.is_empty() && !host.starts_with('/') => {
+                Ok(Self(value.trim_end_matches('/').to_owned()))
+            }
+            _ => Err("expected an http:// URL with a host".into()),
         }
     }
 }
 
 impl From<HttpUrl> for String {
     fn from(value: HttpUrl) -> Self {
+        value.0
+    }
+}
+
+/// Context window for the model, between 2048 and 131072 tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(try_from = "u32", into = "u32")]
+pub struct ContextTokens(u32);
+
+impl ContextTokens {
+    #[must_use]
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl TryFrom<u32> for ContextTokens {
+    type Error = String;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        if (2048..=131_072).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("expected a number between 2048 and 131072".into())
+        }
+    }
+}
+
+impl From<ContextTokens> for u32 {
+    fn from(value: ContextTokens) -> Self {
+        value.0
+    }
+}
+
+/// How many times the model may fix a query that failed the checks, at most 5: each attempt
+/// costs seconds on a CPU, and a model that missed five times will not get it on the sixth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(try_from = "u8", into = "u8")]
+pub struct RepairAttempts(u8);
+
+impl RepairAttempts {
+    #[must_use]
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<u8> for RepairAttempts {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if value <= 5 {
+            Ok(Self(value))
+        } else {
+            Err("expected a number between 0 and 5".into())
+        }
+    }
+}
+
+impl From<RepairAttempts> for u8 {
+    fn from(value: RepairAttempts) -> Self {
         value.0
     }
 }
@@ -611,10 +659,10 @@ mod tests {
     #[test]
     fn env_warning_names_the_variable() {
         Jail::expect_with(|jail| {
-            jail.set_env("DBLIT_LLM__OLLAMA_URL", "localhost:11434");
+            jail.set_env("DBLIT_LLM__URL", "localhost:11434");
             let loaded = load_in(jail);
-            assert_eq!(loaded.config.llm.ollama_url, Llm::default().ollama_url);
-            assert_eq!(loaded.warnings[0].source, "DBLIT_LLM__OLLAMA_URL");
+            assert_eq!(loaded.config.llm.url, Llm::default().url);
+            assert_eq!(loaded.warnings[0].source, "DBLIT_LLM__URL");
             Ok(())
         });
     }

@@ -4,7 +4,7 @@
 //! inside a string literal from one inside a CTE. The query that runs is the tree printed back
 //! to SQL, so comments and other text the parser skipped never reach the database.
 //!
-//! This is one layer of four (ADR 0003). The engine-level read-only session is the guarantee;
+//! This is one layer of four. The engine-level read-only session is the guarantee;
 //! the guard gives early, readable errors and blocks what a read-only session still allows, such
 //! as reading files through table functions.
 

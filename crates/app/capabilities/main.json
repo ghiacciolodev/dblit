@@ -24,6 +24,10 @@
     "allow-query-history",
     "allow-save-table-position",
     "allow-reset-layout",
-    "allow-decide-relation"
+    "allow-decide-relation",
+    "allow-assistant-status",
+    "allow-pull-model",
+    "allow-ask-assistant",
+    "allow-cancel-assistant"
   ]
 }

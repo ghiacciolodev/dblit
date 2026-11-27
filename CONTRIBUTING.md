@@ -11,7 +11,6 @@
 | `ui` | The Angular interface. Presentation only: no network access, no secrets, no SQL. |
 | `dev` | Docker Compose with Postgres and MySQL for local development. |
 | `config/config.example.toml` | Every configuration key with its default. A test keeps it in sync with the code. |
-| `docs/adr` | Architecture decision records. |
 
 ## Commands
 

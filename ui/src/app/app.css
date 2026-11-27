@@ -75,8 +75,19 @@
 .workspace {
   flex: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+  min-height: 0;
+}
+
+.work {
+  display: grid;
   grid-template-rows: minmax(12rem, 1fr) minmax(14rem, 42%);
   min-height: 0;
+  min-width: 0;
+}
+
+.assistant {
+  border-left: 1px solid var(--border);
 }
 
 .bottom {

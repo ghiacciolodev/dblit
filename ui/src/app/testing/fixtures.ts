@@ -1,6 +1,7 @@
 import { Commands } from '../core/ipc/commands';
 import {
   AppInfo,
+  AssistantStatus,
   ColumnRole,
   ConfigSnapshot,
   ConnectionProfile,
@@ -24,17 +25,17 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
       version: 1,
       general: { language: 'system', theme: 'dark' },
       llm: {
-        provider: 'anthropic',
-        model: 'claude-opus-5-5',
-        effort: 'medium',
-        describe_model: 'claude-haiku-5-5',
-        ollama_url: 'http://127.0.0.1:11434',
-        ollama_model: '',
+        url: 'http://127.0.0.1:11434',
+        model: 'qwen3:4b',
+        describe_model: '',
+        context_tokens: 8192,
+        schema_budget_tokens: 4000,
+        max_repair_attempts: 2,
+        keep_alive_minutes: 10,
       },
       limits: {
         max_rows: 1000,
         statement_timeout_ms: 15000,
-        max_agent_steps: 8,
         explain_cost_threshold: { postgres: 100000, mysql: 100000 },
       },
       privacy: { sample_rows_to_model: 'ask', max_result_rows_to_model: 50 },
@@ -179,6 +180,16 @@ export const result: QueryResult = {
   elapsed_ms: 3,
 };
 
+export const assistantReady: AssistantStatus = {
+  url: 'http://127.0.0.1:11434',
+  model: 'qwen3:4b',
+  local: true,
+  version: '0.12.0',
+  error: null,
+  models: [{ name: 'qwen3:4b', size_bytes: 2.5e9, parameter_size: '4.0B', quantization: 'Q4_K_M' }],
+  model_installed: true,
+};
+
 /** Every command answers with sensible data unless a test overrides it. */
 export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
   return {
@@ -209,6 +220,18 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
       server: serverInfo,
     }),
     pickCertificate: async () => null,
+    assistantStatus: async () => assistantReady,
+    pullModel: async () => null,
+    askAssistant: async () => ({
+      kind: 'query',
+      sql: 'SELECT id, name FROM customers',
+      plan: 'Leggo i clienti.',
+      footprint: footprint(['customers']),
+      result,
+      notes: [],
+      attempts: 1,
+    }),
+    cancelAssistant: async () => undefined,
     ...overrides,
   };
 }

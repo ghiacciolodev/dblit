@@ -1,10 +1,9 @@
 name: audit
 
 # Advisories are published independently of our commits, so a quiet repository still needs a
-# scheduled check.
+# scheduled check. Manual only while Actions minutes are short: `just audit` runs it locally, and
+# the weekly schedule comes back with CI.
 on:
-  schedule:
-    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:

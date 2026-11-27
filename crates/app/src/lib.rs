@@ -1,5 +1,6 @@
 //! Tauri shell: commands, state and startup. All real logic lives in `dblit-core`.
 
+mod assistant;
 mod commands;
 mod logging;
 mod session;
@@ -9,6 +10,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use dblit_core::config::{self, LoadedConfig};
+use dblit_core::llm::{Ollama, OllamaSettings};
 use dblit_core::paths::{AppPaths, PathsError};
 use dblit_core::secrets::{KeychainStore, SecretStore};
 use dblit_core::store::Store;
@@ -28,10 +30,17 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     /// The open database, if any. Replacing it drops the previous connections.
     pub session: RwLock<Option<Arc<Session>>>,
+    /// The local model server, configured once at startup.
+    pub ollama: Ollama,
     /// The query running now, so a new run or a cancel can stop it.
-    running: Mutex<Option<(u64, CancellationToken)>>,
+    running: RunSlot,
+    /// The assistant question or model download running now.
+    assistant: RunSlot,
     run_ids: AtomicU64,
 }
+
+/// A cancellable task, tagged with an id so only its own finish clears the slot.
+pub(crate) type RunSlot = Mutex<Option<(u64, CancellationToken)>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
@@ -46,6 +55,8 @@ pub enum StartupError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("the model client could not start: {0}")]
+    Llm(#[from] dblit_core::llm::LlmError),
     #[error("the window could not start: {0}")]
     Tauri(#[from] tauri::Error),
 }
@@ -76,6 +87,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::save_table_position,
         commands::reset_layout,
         commands::decide_relation,
+        assistant::assistant_status,
+        assistant::pull_model,
+        assistant::ask_assistant,
+        assistant::cancel_assistant,
     ])
 }
 
@@ -124,6 +139,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             .ok()
     });
 
+    let llm = &loaded.config.llm;
+    let ollama = Ollama::new(OllamaSettings {
+        url: llm.url.as_str().to_owned(),
+        model: llm.model.as_str().to_owned(),
+        context_tokens: llm.context_tokens.get(),
+        keep_alive_minutes: llm.keep_alive_minutes,
+    })?;
+
     let builder = specta_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -133,7 +156,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             store,
             secrets: Arc::new(KeychainStore),
             session: RwLock::new(session),
+            ollama,
             running: Mutex::new(None),
+            assistant: Mutex::new(None),
             run_ids: AtomicU64::new(0),
         })
         .invoke_handler(builder.invoke_handler())

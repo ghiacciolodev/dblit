@@ -4,11 +4,13 @@
 //! evaluation runs exactly the code that ships in the app.
 
 pub mod analyze;
+pub mod assistant;
 pub mod config;
 pub mod connect;
 pub mod dialect;
 pub mod exec;
 pub mod guard;
+pub mod llm;
 pub mod paths;
 pub mod schema;
 pub mod secrets;

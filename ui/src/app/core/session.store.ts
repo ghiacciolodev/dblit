@@ -55,13 +55,17 @@ export class SessionStore implements OnDestroy {
   /** 0 shows every table; 1 or 2 shows the selected table and its neighbours that far away. */
   readonly focusDepth = signal<0 | 1 | 2>(0);
 
+  /** Tables the assistant chose for the question it is working on. */
+  readonly suggestedTables = signal<ReadonlySet<string>>(new Set());
+
   readonly highlighted = computed(
     () =>
-      new Set(
-        (this.footprint()?.tables ?? [])
+      new Set([
+        ...this.suggestedTables(),
+        ...(this.footprint()?.tables ?? [])
           .map((use) => use.table_id)
           .filter((id): id is string => id !== null),
-      ),
+      ]),
   );
 
   /** A partial footprint comes from the token scan of a query that does not parse yet. */
@@ -196,6 +200,12 @@ export class SessionStore implements OnDestroy {
 
   async cancel(): Promise<void> {
     await this.commands.cancelQuery();
+  }
+
+  /** Shows the result of a query run elsewhere, such as by the assistant. */
+  showResult(result: QueryResult): void {
+    this.result.set(result);
+    this.runError.set(null);
   }
 
   async format(): Promise<void> {

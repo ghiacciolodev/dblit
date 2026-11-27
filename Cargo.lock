@@ -1481,6 +1481,7 @@ dependencies = [
 name = "dblit-core"
 version = "0.0.1"
 dependencies = [
+ "bytes",
  "dblit-test-support",
  "directories",
  "duckdb",
@@ -1488,6 +1489,7 @@ dependencies = [
  "futures-util",
  "keyring",
  "proptest",
+ "reqwest",
  "secrecy",
  "serde",
  "serde_json",

@@ -81,37 +81,40 @@
 
 @if (session.schema()) {
   <main class="workspace">
-    <app-schema-diagram class="diagram" />
-    <div class="bottom">
-      <app-sql-editor class="editor" />
-      <section class="output">
-        <div class="tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            [attr.aria-selected]="tab() === 'results'"
-            (click)="tab.set('results')"
-            i18n="@@app.tab.results"
-          >
-            Results
-          </button>
-          <button
-            type="button"
-            role="tab"
-            [attr.aria-selected]="tab() === 'history'"
-            (click)="tab.set('history')"
-            i18n="@@app.tab.history"
-          >
-            History
-          </button>
-        </div>
-        @if (tab() === 'results') {
-          <app-results-table role="tabpanel" />
-        } @else {
-          <app-history-list role="tabpanel" />
-        }
-      </section>
+    <div class="work">
+      <app-schema-diagram class="diagram" />
+      <div class="bottom">
+        <app-sql-editor class="editor" />
+        <section class="output">
+          <div class="tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="tab() === 'results'"
+              (click)="tab.set('results')"
+              i18n="@@app.tab.results"
+            >
+              Results
+            </button>
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="tab() === 'history'"
+              (click)="tab.set('history')"
+              i18n="@@app.tab.history"
+            >
+              History
+            </button>
+          </div>
+          @if (tab() === 'results') {
+            <app-results-table role="tabpanel" />
+          } @else {
+            <app-history-list role="tabpanel" />
+          }
+        </section>
+      </div>
     </div>
+    <app-assistant-panel class="assistant" />
   </main>
 } @else {
   <app-start-screen class="start" />

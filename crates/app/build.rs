@@ -23,6 +23,10 @@ const COMMANDS: &[&str] = &[
     "save_table_position",
     "reset_layout",
     "decide_relation",
+    "assistant_status",
+    "pull_model",
+    "ask_assistant",
+    "cancel_assistant",
 ];
 
 fn main() {

@@ -58,8 +58,7 @@ just ci      # everything CI checks: formatting, lints, tests
 ```
 
 `just` with no arguments lists every recipe. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
-project layout and conventions, and [docs/adr](docs/adr) for the reasoning behind the main
-technical choices.
+project layout and conventions.
 
 ## License
 

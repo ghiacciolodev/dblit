@@ -1,7 +1,9 @@
 // The bindings export a Serialize and a Deserialize shape for some types. Data coming from Rust
 // is always the Serialize shape, so the rest of the app uses these names.
 export type {
+  Answer_Serialize as Answer,
   AppInfo,
+  AssistantStatus_Serialize as AssistantStatus,
   Cell,
   CellKind,
   Column,
@@ -17,7 +19,9 @@ export type {
   Diagnostic_Serialize as Diagnostic,
   HistoryEntry_Serialize as HistoryEntry,
   JoinUse_Serialize as JoinUse,
+  LocalModel_Serialize as LocalModel,
   OpenedDatabase_Serialize as OpenedDatabase,
+  PullProgress_Serialize as PullProgress,
   QueryFootprint_Serialize as QueryFootprint,
   QueryResult,
   RecentSource,
@@ -27,6 +31,7 @@ export type {
   ServerEngine,
   ServerInfo,
   Severity,
+  Step,
   Table_Serialize as Table,
   TablePosition,
   TableUse_Serialize as TableUse,

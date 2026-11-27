@@ -1,0 +1,219 @@
+<header class="head">
+  <h2 i18n="@@assistant.title">Assistant</h2>
+  @if (assistant.status(); as status) {
+    <span class="model" [title]="status.url">{{ status.model }}</span>
+  }
+</header>
+
+@if (assistant.status(); as status) {
+  @if (status.error !== null) {
+    <section class="setup" role="status">
+      <p i18n="@@assistant.noOllama">
+        Ollama is not running at <code>{{ status.url }}</code>. The assistant uses a model that runs
+        on this computer through Ollama: install it from ollama.com, start it, then check again.
+      </p>
+      <p class="muted">{{ status.error }}</p>
+      <button
+        type="button"
+        (click)="assistant.check()"
+        [disabled]="assistant.checking()"
+        i18n="@@assistant.checkAgain"
+      >
+        Check again
+      </button>
+    </section>
+  } @else if (!status.model_installed) {
+    <section class="setup" role="status">
+      @if (assistant.pulling(); as progress) {
+        <p i18n="@@assistant.downloading">Downloading {{ status.model }}: {{ progress.status }}</p>
+        @if (percent(progress.completed, progress.total); as done) {
+          <progress max="100" [value]="done"></progress>
+          <p class="muted">
+            {{ gigabytes(progress.completed ?? 0) | number: '1.1-1' }} /
+            {{ gigabytes(progress.total ?? 0) | number: '1.1-1' }} GB
+          </p>
+        } @else {
+          <progress></progress>
+        }
+        <button type="button" (click)="assistant.cancel()" i18n="@@assistant.stopDownload">
+          Stop download
+        </button>
+      } @else if (confirmingPull()) {
+        <p i18n="@@assistant.confirmPull">
+          Ollama will download {{ status.model }} from its registry: a few gigabytes, once. The size
+          appears as soon as the download starts, and you can stop it.
+        </p>
+        <div class="actions">
+          <button type="button" class="primary" (click)="startPull()" i18n="@@assistant.download">
+            Download
+          </button>
+          <button type="button" (click)="confirmingPull.set(false)" i18n="@@assistant.notNow">
+            Not now
+          </button>
+        </div>
+      } @else {
+        <p i18n="@@assistant.noModel">
+          Ollama is running, but the model {{ status.model }} is not installed.
+        </p>
+        @if (status.models.length > 0) {
+          <p class="muted" i18n="@@assistant.installed">
+            Installed: {{ status.models.map((m) => m.name).join(', ') }}. Another model can be set
+            in <code>llm.model</code> in the configuration.
+          </p>
+        }
+        <button
+          type="button"
+          class="primary"
+          (click)="confirmingPull.set(true)"
+          i18n="@@assistant.getModel"
+        >
+          Download {{ status.model }}
+        </button>
+      }
+    </section>
+  } @else {
+    @if (!status.local) {
+      <p class="warning" role="status" i18n="@@assistant.remote">
+        The model runs on another machine ({{ status.url }}): it receives the schema of the tables
+        it uses and your questions.
+      </p>
+    }
+
+    <ol class="steps" aria-live="polite">
+      @for (step of assistant.steps(); track $index) {
+        <li [class]="step.kind">
+          @switch (step.kind) {
+            @case ('tables') {
+              @if (step.kind === 'tables') {
+                <span i18n="@@assistant.step.tables">Tables: {{ tableNames(step.tables) }}</span>
+                @if (step.left_out.length > 0) {
+                  <span class="muted" i18n="@@assistant.step.leftOut"
+                    >(left out to fit: {{ tableNames(step.left_out) }})</span
+                  >
+                }
+              }
+            }
+            @case ('asking') {
+              @if (step.kind === 'asking') {
+                <details>
+                  <summary>
+                    @if (step.attempt === 0) {
+                      <span i18n="@@assistant.step.asking">Asking the model</span>
+                    } @else {
+                      <span i18n="@@assistant.step.retry"
+                        >Asking for a fix (attempt {{ step.attempt + 1 }})</span
+                      >
+                    }
+                  </summary>
+                  <p class="muted" i18n="@@assistant.step.sent">Sent to the model:</p>
+                  <pre>{{ step.sent }}</pre>
+                </details>
+              }
+            }
+            @case ('writing') {
+              @if (step.kind === 'writing') {
+                <span class="muted" i18n="@@assistant.step.writing"
+                  >Writing... ({{ step.chunks }})</span
+                >
+              }
+            }
+            @case ('reply') {
+              @if (step.kind === 'reply') {
+                @if (step.plan) {
+                  <p class="plan">{{ step.plan }}</p>
+                }
+                <span class="muted" i18n="@@assistant.step.timing"
+                  >{{ step.elapsed_ms / 1000 | number: '1.1-1' }} s, {{ step.prompt_tokens }} tokens
+                  read, {{ step.output_tokens }} written</span
+                >
+              }
+            }
+            @case ('problems') {
+              @if (step.kind === 'problems') {
+                <ul class="problems">
+                  @for (problem of step.problems; track $index) {
+                    <li>{{ problem }}</li>
+                  }
+                </ul>
+              }
+            }
+            @case ('running') {
+              <span i18n="@@assistant.step.running">Running the query</span>
+            }
+          }
+        </li>
+      }
+    </ol>
+
+    @if (assistant.answer(); as answer) {
+      <section class="answer" role="status">
+        @switch (answer.kind) {
+          @case ('query') {
+            @if (answer.kind === 'query') {
+              <p i18n="@@assistant.answer.query">
+                {answer.result.rows.length, plural,
+                  =1 {1 row}
+                  other {{{ answer.result.rows.length }} rows}
+
+                }{{ answer.result.truncated ? '+' : '' }}. The query is in the editor.
+              </p>
+              @for (note of answer.notes; track $index) {
+                <p class="note">{{ note }}</p>
+              }
+            }
+          }
+          @case ('question') {
+            @if (answer.kind === 'question') {
+              <p class="plan">{{ answer.question }}</p>
+              <p class="muted" i18n="@@assistant.answer.reply">
+                Reply below and the question is asked again with your answer.
+              </p>
+            }
+          }
+          @case ('failed') {
+            @if (answer.kind === 'failed') {
+              <p i18n="@@assistant.answer.failed">No attempt passed the checks.</p>
+              <ul class="problems">
+                @for (problem of answer.problems; track $index) {
+                  <li>{{ problem }}</li>
+                }
+              </ul>
+              @if (answer.sql) {
+                <p class="muted" i18n="@@assistant.answer.lastInEditor">
+                  The last attempt is in the editor, where you can fix it.
+                </p>
+              }
+            }
+          }
+        }
+      </section>
+    }
+
+    @if (assistant.error(); as error) {
+      <p class="error" role="alert">{{ error }}</p>
+    }
+
+    <form class="ask" (submit)="$event.preventDefault(); submit()">
+      <label for="assistant-question" class="sr-only" i18n="@@assistant.question">Question</label>
+      <textarea
+        id="assistant-question"
+        rows="3"
+        [value]="draft()"
+        (input)="draft.set($any($event.target).value)"
+        (keydown)="onKeydown($event)"
+        [disabled]="!session.database()"
+        placeholder="Which customers spent the most last year?"
+        i18n-placeholder="@@assistant.placeholder"
+      ></textarea>
+      @if (assistant.busy()) {
+        <button type="button" (click)="assistant.cancel()" i18n="@@assistant.stop">Stop</button>
+      } @else {
+        <button type="submit" class="primary" [disabled]="!draft().trim()" i18n="@@assistant.ask">
+          Ask
+        </button>
+      }
+    </form>
+  }
+} @else {
+  <p class="muted setup" i18n="@@assistant.checking">Looking for Ollama...</p>
+}

@@ -1,0 +1,152 @@
+import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { Channel } from '@tauri-apps/api/core';
+
+import { COMMANDS, Commands } from './ipc/commands';
+import { Answer, AssistantStatus, PullProgress, Step, errorCode, errorMessage } from './ipc/types';
+import { SessionStore } from './session.store';
+
+/** What a channel needs to deliver messages; the real one exists only inside Tauri. */
+export interface MessageChannel<T> {
+  onmessage: (message: T) => void;
+}
+
+/** Creates the channels commands stream on, so tests can drive them without Tauri. */
+export const CHANNELS = new InjectionToken<<T>() => MessageChannel<T>>('dblit channels', {
+  providedIn: 'root',
+  factory: () => () => new Channel(),
+});
+
+/** One line of the step list. Writing progress updates the line of its attempt in place. */
+export type StepView = Step | { kind: 'writing'; attempt: number; chunks: number };
+
+/** A question from the model waiting for the user's reply. */
+interface Clarification {
+  question: string;
+  asked: string;
+}
+
+@Injectable({ providedIn: 'root' })
+export class AssistantStore {
+  private readonly commands = inject(COMMANDS);
+  private readonly channel = inject(CHANNELS);
+  private readonly session = inject(SessionStore);
+
+  readonly status = signal<AssistantStatus | null>(null);
+  readonly checking = signal(false);
+  readonly pulling = signal<PullProgress | null>(null);
+  readonly busy = signal(false);
+  readonly steps = signal<StepView[]>([]);
+  readonly answer = signal<Answer | null>(null);
+  readonly error = signal<string | null>(null);
+  readonly clarification = signal<Clarification | null>(null);
+
+  readonly ready = computed(() => {
+    const status = this.status();
+    return status !== null && status.error === null && status.model_installed;
+  });
+
+  async check(): Promise<void> {
+    this.checking.set(true);
+    try {
+      this.status.set(await this.commands.assistantStatus());
+    } catch (error) {
+      this.error.set(errorMessage(error));
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  /** Downloads the configured model; the panel asks the user before calling this. */
+  async pull(): Promise<void> {
+    const channel = this.channel<PullProgress>();
+    channel.onmessage = (progress) => this.pulling.set(progress);
+    this.pulling.set({ status: 'starting', total: null, completed: null });
+    this.error.set(null);
+    try {
+      // The generated argument type is the Deserialize shape of the same struct.
+      await this.commands.pullModel(channel as Parameters<Commands['pullModel']>[0]);
+    } catch (error) {
+      if (errorCode(error) !== 'cancelled') {
+        this.error.set(errorMessage(error));
+      }
+    } finally {
+      this.pulling.set(null);
+      await this.check();
+    }
+  }
+
+  async ask(text: string): Promise<void> {
+    const pending = this.clarification();
+    // The pipeline answers one message; a reply to the model's question travels with the
+    // original question so the model sees both.
+    const question = pending ? `${pending.asked}\n${pending.question} ${text}` : text;
+    if (!question.trim() || this.busy() || !this.session.database()) {
+      return;
+    }
+    this.busy.set(true);
+    this.steps.set([]);
+    this.answer.set(null);
+    this.error.set(null);
+    this.clarification.set(null);
+
+    const channel = this.channel<Step>();
+    channel.onmessage = (step) => this.record(step);
+    try {
+      const answer = await this.commands.askAssistant(question, channel as Channel<Step>);
+      this.answer.set(answer);
+      this.adopt(answer, question);
+    } catch (error) {
+      if (errorCode(error) === 'model_unavailable') {
+        void this.check();
+      }
+      if (errorCode(error) !== 'cancelled') {
+        this.error.set(errorMessage(error));
+      }
+    } finally {
+      this.busy.set(false);
+      this.session.suggestedTables.set(new Set());
+    }
+  }
+
+  async cancel(): Promise<void> {
+    await this.commands.cancelAssistant();
+  }
+
+  private record(step: Step): void {
+    if (step.kind === 'tables') {
+      this.session.suggestedTables.set(new Set(step.tables));
+    }
+    if (step.kind === 'running') {
+      // The query about to run is what the diagram should show from now on.
+      this.session.replaceQuery(step.sql);
+    }
+    this.steps.update((steps) => {
+      const last = steps.at(-1);
+      // Writing progress is one line that updates in place, and the reply replaces it.
+      const replaces =
+        last?.kind === 'writing' &&
+        (step.kind === 'writing' || step.kind === 'reply') &&
+        last.attempt === step.attempt;
+      return replaces ? [...steps.slice(0, -1), step] : [...steps, step];
+    });
+  }
+
+  private adopt(answer: Answer, asked: string): void {
+    switch (answer.kind) {
+      case 'query':
+        this.session.replaceQuery(answer.sql);
+        this.session.showResult(answer.result);
+        void this.session.loadHistory();
+        break;
+      case 'failed':
+        // The last attempt goes to the editor, where the user can fix it with the diagnostics.
+        if (answer.sql) {
+          this.session.replaceQuery(answer.sql);
+        }
+        break;
+      case 'question':
+        this.clarification.set({ question: answer.question, asked });
+        break;
+    }
+  }
+}

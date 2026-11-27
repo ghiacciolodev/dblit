@@ -10,6 +10,7 @@ import {
 
 import { AppStore } from './core/app.store';
 import { SessionStore } from './core/session.store';
+import { AssistantPanel } from './features/assistant/assistant-panel';
 import { StartScreen } from './features/connections/start-screen';
 import { HistoryList } from './features/results/history-list';
 import { ResultsTable } from './features/results/results-table';
@@ -18,7 +19,7 @@ import { SqlEditor } from './features/sql-editor/sql-editor';
 
 @Component({
   selector: 'app-root',
-  imports: [SchemaDiagram, SqlEditor, ResultsTable, HistoryList, StartScreen],
+  imports: [SchemaDiagram, SqlEditor, ResultsTable, HistoryList, StartScreen, AssistantPanel],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

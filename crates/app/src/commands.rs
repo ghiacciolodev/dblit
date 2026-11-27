@@ -25,8 +25,8 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::AppState;
 use crate::session::{self, ConnectionWarning, Session};
+use crate::{AppState, RunSlot};
 
 /// Analysis runs on every keystroke; anything this long is a paste accident, not a query.
 const MAX_QUERY_LEN: usize = 1_000_000;
@@ -82,6 +82,10 @@ pub enum ErrorCode {
     NotAllowed,
     QueryRefused,
     QueryFailed,
+    /// Ollama is not running or the model is not installed.
+    ModelUnavailable,
+    /// The model answered with an error or something unusable.
+    ModelFailed,
     Cancelled,
     Timeout,
     Internal,
@@ -155,7 +159,7 @@ impl From<dblit_core::store::StoreError> for CommandError {
     }
 }
 
-async fn current(state: &AppState) -> Result<Arc<Session>, CommandError> {
+pub(crate) async fn current(state: &AppState) -> Result<Arc<Session>, CommandError> {
     state
         .session
         .read()
@@ -514,7 +518,7 @@ pub async fn run_query(
     }
 }
 
-async fn remember(state: &AppState, session: &Session, sql: &str, outcome: &Outcome) {
+pub(crate) async fn remember(state: &AppState, session: &Session, sql: &str, outcome: &Outcome) {
     if let Err(error) = state.store.add_history(&session.source, sql, outcome).await {
         tracing::warn!(%error, "the query history could not be updated");
     }
@@ -595,39 +599,65 @@ pub async fn decide_relation(
     Ok(updated)
 }
 
+/// One cancellable task at a time: starting a new one cancels the previous, and finishing only
+/// clears the slot if it still holds the same task.
+fn start_in(slot: &RunSlot, id: u64) -> CancellationToken {
+    let token = CancellationToken::new();
+    let mut running = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, previous)) = running.take() {
+        previous.cancel();
+    }
+    *running = Some((id, token.clone()));
+    token
+}
+
+fn finish_in(slot: &RunSlot, id: u64) {
+    let mut running = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if running.as_ref().is_some_and(|(current, _)| *current == id) {
+        *running = None;
+    }
+}
+
+fn cancel_in(slot: &RunSlot) {
+    let mut running = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, token)) = running.take() {
+        token.cancel();
+    }
+}
+
 impl AppState {
     fn start_run(&self) -> (u64, CancellationToken) {
-        let token = CancellationToken::new();
-        let mut running = self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, previous)) = running.take() {
-            previous.cancel();
-        }
         let id = self.next_run_id();
-        *running = Some((id, token.clone()));
-        (id, token)
+        (id, start_in(&self.running, id))
     }
 
     fn finish_run(&self, id: u64) {
-        let mut running = self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if running.as_ref().is_some_and(|(current, _)| *current == id) {
-            *running = None;
-        }
+        finish_in(&self.running, id);
     }
 
+    /// Stops the running query and the assistant: both belong to the database being closed.
     pub(crate) fn cancel_running(&self) {
-        let mut running = self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, token)) = running.take() {
-            token.cancel();
-        }
+        cancel_in(&self.running);
+        cancel_in(&self.assistant);
+    }
+
+    pub(crate) fn start_assistant(&self) -> (u64, CancellationToken) {
+        let id = self.next_run_id();
+        (id, start_in(&self.assistant, id))
+    }
+
+    pub(crate) fn finish_assistant(&self, id: u64) {
+        finish_in(&self.assistant, id);
+    }
+
+    pub(crate) fn cancel_assistant(&self) {
+        cancel_in(&self.assistant);
     }
 
     fn next_run_id(&self) -> u64 {

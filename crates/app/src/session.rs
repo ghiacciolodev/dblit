@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use dblit_core::assistant::facts::{self, Facts};
 use dblit_core::connect::{ConnectionProfile, Database, ServerInfo, ServerLimits};
 use dblit_core::schema::{self, Schema};
 use dblit_core::store::{Store, connection_source};
@@ -24,6 +25,8 @@ pub struct Session {
     /// Replaced when the user confirms or rejects an inferred relation; analysis tasks clone
     /// the `Arc` and never hold the lock while they run.
     pub schema: RwLock<Arc<Schema>>,
+    /// Values of short code lists, read on the first question and kept for the session.
+    column_facts: tokio::sync::OnceCell<Facts>,
 }
 
 /// Conditions shown for as long as the connection stays open.
@@ -49,6 +52,39 @@ impl Session {
             .read()
             .map(|s| Arc::clone(&s))
             .map_err(|_| CommandError::new(ErrorCode::Internal, "the schema lock was poisoned"))
+    }
+
+    /// What the assistant knows about the data: column values (read once, only when allowed) and
+    /// the user's current notes.
+    ///
+    /// # Errors
+    ///
+    /// Fails only if the schema lock was poisoned.
+    pub async fn facts(
+        &self,
+        store: &Store,
+        allow_values: bool,
+        on_first_read: impl FnOnce(),
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Facts, CommandError> {
+        let mut known = if allow_values {
+            let schema = self.schema()?;
+            self.column_facts
+                .get_or_init(|| async {
+                    on_first_read();
+                    facts::gather(&self.db, &schema, cancel).await
+                })
+                .await
+                .clone()
+        } else {
+            Facts::default()
+        };
+        let notes = store.notes(&self.source).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "notes could not be read");
+            Vec::new()
+        });
+        known.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
+        Ok(known)
     }
 
     /// Replaces the schema after the user decided on an inferred relation.
@@ -109,6 +145,7 @@ pub async fn open_file(store: &Store, path: &Path) -> Result<Session, CommandErr
         server: None,
         warnings: Vec::new(),
         schema: RwLock::new(Arc::new(schema)),
+        column_facts: tokio::sync::OnceCell::new(),
     })
 }
 
@@ -137,6 +174,7 @@ pub async fn connect(
         warnings: warnings(profile, &info),
         server: Some(info),
         schema: RwLock::new(Arc::new(schema)),
+        column_facts: tokio::sync::OnceCell::new(),
     })
 }
 

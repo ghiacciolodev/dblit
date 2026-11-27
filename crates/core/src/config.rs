@@ -91,6 +91,11 @@ pub struct Llm {
     pub max_repair_attempts: RepairAttempts,
     /// How long Ollama keeps the model in memory after a question; loading it takes seconds.
     pub keep_alive_minutes: u32,
+    /// Off by default: on an ordinary PC a small model runs well enough on the processor, and a
+    /// graphics card that takes part runs hot for little gain.
+    pub use_gpu: bool,
+    /// Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower.
+    pub threads: u32,
 }
 
 impl Default for Llm {
@@ -104,6 +109,8 @@ impl Default for Llm {
             schema_budget_tokens: NonZeroU32::new(4000).unwrap_or(NonZeroU32::MIN),
             max_repair_attempts: RepairAttempts(2),
             keep_alive_minutes: 10,
+            use_gpu: false,
+            threads: 0,
         }
     }
 }

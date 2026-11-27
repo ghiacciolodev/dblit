@@ -3,10 +3,13 @@
 //!
 //! Small models write better SQL from something that looks like `CREATE TABLE` than from JSON,
 //! and every token saved is time saved on a CPU. Foreign keys are written next to the column
-//! (`customer_id INTEGER -> customers.id`) because that is where the model needs them.
+//! (`customer_id INTEGER -> customers.id`) because that is where the model needs them, and so
+//! are the facts read from the data and the user's notes:
+//! `stato INTEGER -- 4 = annullato; values: 1, 2, 3, 4`.
 
 use std::fmt::Write as _;
 
+use super::facts::{ColumnFacts, Facts};
 use crate::dialect::Dialect;
 use crate::llm::estimate_tokens;
 use crate::schema::{Relation, RelationSource, Schema, Table, TableKind};
@@ -22,10 +25,16 @@ pub struct Rendered {
     pub dropped: Vec<usize>,
 }
 
+/// Values listed for a column; longer code lists show their start and their size.
+const SHOWN_VALUES: usize = 12;
+/// A view's query is shown up to this length: enough for the filter that defines it.
+const VIEW_DEFINITION_LEN: usize = 300;
+
 /// Renders `tables` in order, as fully as `budget_tokens` allows: a table that does not fit is
-/// shown with its key columns only, and when even that does not fit the rest are left out.
+/// shown with its key and annotated columns only, and when even that does not fit the rest are
+/// left out.
 #[must_use]
-pub fn render(schema: &Schema, tables: &[usize], budget_tokens: u32) -> Rendered {
+pub fn render(schema: &Schema, facts: &Facts, tables: &[usize], budget_tokens: u32) -> Rendered {
     let mut rendered = Rendered {
         text: String::new(),
         included: Vec::new(),
@@ -37,7 +46,7 @@ pub fn render(schema: &Schema, tables: &[usize], budget_tokens: u32) -> Rendered
         let Some(table) = schema.tables.get(index) else {
             continue;
         };
-        let full = render_table(schema, table, false);
+        let full = render_table(schema, facts, table, false);
         let full_cost = estimate_tokens(&full);
         if used + full_cost <= budget_tokens {
             used += full_cost;
@@ -45,7 +54,7 @@ pub fn render(schema: &Schema, tables: &[usize], budget_tokens: u32) -> Rendered
             rendered.included.push(index);
             continue;
         }
-        let compact = render_table(schema, table, true);
+        let compact = render_table(schema, facts, table, true);
         let compact_cost = estimate_tokens(&compact);
         if used + compact_cost <= budget_tokens {
             used += compact_cost;
@@ -72,7 +81,7 @@ pub fn sql_name(dialect: Dialect, table: &Table) -> String {
     }
 }
 
-fn quote(dialect: Dialect, ident: &str) -> String {
+pub(crate) fn quote(dialect: Dialect, ident: &str) -> String {
     let plain = ident
         .chars()
         .next()
@@ -89,7 +98,7 @@ fn quote(dialect: Dialect, ident: &str) -> String {
     }
 }
 
-fn render_table(schema: &Schema, table: &Table, compact: bool) -> String {
+fn render_table(schema: &Schema, facts: &Facts, table: &Table, compact: bool) -> String {
     let dialect = schema.dialect;
     let outgoing: Vec<&Relation> = schema
         .relations
@@ -115,10 +124,20 @@ fn render_table(schema: &Schema, table: &Table, compact: bool) -> String {
         TableKind::Table => "TABLE",
     };
     let _ = write!(out, "{kind} {}", sql_name(dialect, table));
+    let mut remarks = Vec::new();
     if let Some(rows) = table.estimated_rows.filter(|r| *r >= 0.0) {
-        let _ = write!(out, "  -- about {} rows", round_rows(rows));
+        remarks.push(format!("about {} rows", round_rows(rows)));
+    }
+    if let Some(note) = facts.table_note(&table.id) {
+        remarks.push(one_line(note));
+    }
+    if !remarks.is_empty() {
+        let _ = write!(out, "  -- {}", remarks.join("; "));
     }
     out.push('\n');
+    if let Some(definition) = &table.definition {
+        let _ = writeln!(out, "  AS {}", shorten(definition, VIEW_DEFINITION_LEN));
+    }
 
     let mut omitted = 0usize;
     for column in &table.columns {
@@ -127,7 +146,8 @@ fn render_table(schema: &Schema, table: &Table, compact: bool) -> String {
         let reference = outgoing
             .iter()
             .find(|r| r.from_columns.len() == 1 && r.from_columns[0] == column.name);
-        if compact && !in_key && reference.is_none() {
+        let note = facts.column_note(&table.id, &column.name);
+        if compact && !in_key && reference.is_none() && note.is_none() {
             omitted += 1;
             continue;
         }
@@ -148,6 +168,10 @@ fn render_table(schema: &Schema, table: &Table, compact: bool) -> String {
                 quote(dialect, &relation.to_columns[0]),
                 probable(relation)
             );
+        }
+        let remark = column_remark(note, facts.column(&table.id, &column.name));
+        if !remark.is_empty() {
+            let _ = write!(out, " -- {remark}");
         }
         out.push('\n');
     }
@@ -175,6 +199,50 @@ fn render_table(schema: &Schema, table: &Table, compact: bool) -> String {
     out
 }
 
+/// What follows `--` on a column line: the user's note first, since it says what the values
+/// mean, then the values themselves or an example of their format.
+fn column_remark(note: Option<&str>, facts: Option<&ColumnFacts>) -> String {
+    let mut parts = Vec::new();
+    if let Some(note) = note {
+        parts.push(one_line(note));
+    }
+    if let Some(facts) = facts {
+        if facts.complete && !facts.values.is_empty() {
+            let shown: Vec<&str> = facts
+                .values
+                .iter()
+                .take(SHOWN_VALUES)
+                .map(String::as_str)
+                .collect();
+            if facts.values.len() > SHOWN_VALUES {
+                parts.push(format!(
+                    "values include {} ({} in all)",
+                    shown.join(", "),
+                    facts.values.len()
+                ));
+            } else {
+                parts.push(format!("values: {}", shown.join(", ")));
+            }
+        } else if let Some(example) = &facts.example {
+            parts.push(format!("written like {example}"));
+        }
+    }
+    parts.join("; ")
+}
+
+/// Notes may span lines; the schema has one line per column.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{cut} ...")
+}
+
 fn quoted_list(dialect: Dialect, names: &[String]) -> String {
     names
         .iter()
@@ -195,6 +263,35 @@ fn round_rows(rows: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_values_and_examples_go_after_the_column() {
+        let values = ColumnFacts {
+            values: vec!["1".into(), "4".into()],
+            complete: true,
+            example: None,
+        };
+        assert_eq!(
+            column_remark(Some("4 = annullato"), Some(&values)),
+            "4 = annullato; values: 1, 4"
+        );
+        let date = ColumnFacts {
+            values: Vec::new(),
+            complete: false,
+            example: Some("'15/03/2025'".into()),
+        };
+        assert_eq!(
+            column_remark(None, Some(&date)),
+            "written like '15/03/2025'"
+        );
+        let many = ColumnFacts {
+            values: (1..=20).map(|n| n.to_string()).collect(),
+            complete: true,
+            example: None,
+        };
+        assert!(column_remark(None, Some(&many)).ends_with("(20 in all)"));
+        assert_eq!(column_remark(None, None), "");
+    }
 
     #[test]
     fn row_estimates_are_rounded() {

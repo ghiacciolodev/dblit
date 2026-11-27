@@ -8,6 +8,7 @@ pub mod assistant;
 pub mod config;
 pub mod connect;
 pub mod dialect;
+pub mod eval;
 pub mod exec;
 pub mod guard;
 pub mod llm;

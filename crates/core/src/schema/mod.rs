@@ -38,6 +38,9 @@ pub struct Table {
     /// From catalog statistics, never from `COUNT(*)`: counting a large table would make opening
     /// a database slow. `None` when the engine keeps no estimate.
     pub estimated_rows: Option<f64>,
+    /// For views, the query behind them, as the engine reports it. A view such as `ordini_aperti`
+    /// often encodes a rule (open means status 1 or 2) that nothing else in the schema states.
+    pub definition: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -76,6 +79,19 @@ pub struct Relation {
     pub source: RelationSource,
     /// For inferred relations, how sure the heuristic is, from 0 to 100.
     pub confidence: Option<u8>,
+}
+
+/// The query part of a `CREATE VIEW ... AS <query>` statement, with whitespace collapsed. Engines
+/// that already return only the query pass through unchanged.
+pub(crate) fn view_body(sql: &str) -> String {
+    let collapsed = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    let upper = collapsed.to_uppercase();
+    if upper.starts_with("CREATE ")
+        && let Some(at) = upper.find(" AS ")
+    {
+        return collapsed[at + 4..].trim().trim_end_matches(';').to_owned();
+    }
+    collapsed.trim_end_matches(';').to_owned()
 }
 
 impl Relation {

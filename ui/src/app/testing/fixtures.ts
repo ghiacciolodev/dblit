@@ -32,6 +32,8 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
         schema_budget_tokens: 4000,
         max_repair_attempts: 2,
         keep_alive_minutes: 10,
+        use_gpu: false,
+        threads: 0,
       },
       limits: {
         max_rows: 1000,
@@ -62,6 +64,7 @@ export const shop: Schema = {
       primary_key: ['id'],
       indexes: [],
       estimated_rows: null,
+      definition: null,
     },
     {
       id: 'orders',
@@ -72,6 +75,7 @@ export const shop: Schema = {
       primary_key: ['id'],
       indexes: [],
       estimated_rows: null,
+      definition: null,
     },
     {
       id: 'products',
@@ -82,6 +86,7 @@ export const shop: Schema = {
       primary_key: ['id'],
       indexes: [],
       estimated_rows: null,
+      definition: null,
     },
   ],
   relations: [
@@ -232,6 +237,8 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
       attempts: 1,
     }),
     cancelAssistant: async () => undefined,
+    listNotes: async () => [],
+    saveNote: async (note) => [{ ...note, column: note.column ?? null }],
     ...overrides,
   };
 }

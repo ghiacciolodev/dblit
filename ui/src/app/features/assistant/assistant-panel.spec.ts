@@ -39,7 +39,7 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
 }
 
 async function ask(el: HTMLElement, fixture: { detectChanges(): void }, text: string) {
-  const area = el.querySelector('textarea') as HTMLTextAreaElement;
+  const area = el.querySelector('#assistant-question') as HTMLTextAreaElement;
   area.value = text;
   area.dispatchEvent(new Event('input'));
   fixture.detectChanges();
@@ -61,7 +61,7 @@ describe('AssistantPanel', () => {
     });
     expect(el.textContent).toContain('Ollama is not running');
     expect(button(el, 'Check again')).toBeTruthy();
-    expect(el.querySelector('textarea')).toBeNull();
+    expect(el.querySelector('#assistant-question')).toBeNull();
   });
 
   it('asks before downloading a missing model', async () => {
@@ -83,7 +83,7 @@ describe('AssistantPanel', () => {
     await settle();
     fixture.detectChanges();
     expect(pulled).toBe(true);
-    expect(el.querySelector('textarea')).not.toBeNull();
+    expect(el.querySelector('#assistant-question')).not.toBeNull();
   });
 
   it('streams the steps and puts the query in the editor', async () => {

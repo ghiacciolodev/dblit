@@ -20,6 +20,7 @@ export type {
   HistoryEntry_Serialize as HistoryEntry,
   JoinUse_Serialize as JoinUse,
   LocalModel_Serialize as LocalModel,
+  Note_Serialize as Note,
   OpenedDatabase_Serialize as OpenedDatabase,
   PullProgress_Serialize as PullProgress,
   QueryFootprint_Serialize as QueryFootprint,

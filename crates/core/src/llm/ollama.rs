@@ -29,6 +29,9 @@ pub struct OllamaSettings {
     pub model: String,
     pub context_tokens: u32,
     pub keep_alive_minutes: u32,
+    pub use_gpu: bool,
+    /// 0 lets Ollama decide.
+    pub threads: u32,
 }
 
 /// A model installed in Ollama.
@@ -234,6 +237,37 @@ impl Ollama {
         Ok(models)
     }
 
+    /// Models loaded in memory now, with the memory each one takes (weights plus context cache).
+    ///
+    /// # Errors
+    ///
+    /// Fails when Ollama is not reachable or answers something unexpected.
+    pub async fn loaded(&self) -> Result<Vec<(String, u64)>, LlmError> {
+        #[derive(Deserialize)]
+        struct Ps {
+            #[serde(default)]
+            models: Vec<Running>,
+        }
+        #[derive(Deserialize)]
+        struct Running {
+            name: String,
+            #[serde(default)]
+            size: u64,
+        }
+        let response = self
+            .http
+            .get(self.endpoint("/api/ps"))
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        let ps: Ps = checked(response)
+            .await?
+            .json()
+            .await
+            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        Ok(ps.models.into_iter().map(|m| (m.name, m.size)).collect())
+    }
+
     /// Downloads the configured model. Only called after the user confirmed in the interface.
     ///
     /// # Errors
@@ -289,6 +323,15 @@ impl Ollama {
                 "num_predict": request.max_output_tokens,
             },
         });
+        if let Some(options) = body.get_mut("options").and_then(Value::as_object_mut) {
+            if !self.settings.use_gpu {
+                // No layers on the graphics card: the model runs on the processor only.
+                options.insert("num_gpu".into(), Value::from(0));
+            }
+            if self.settings.threads > 0 {
+                options.insert("num_thread".into(), Value::from(self.settings.threads));
+            }
+        }
         if disable_thinking && let Some(map) = body.as_object_mut() {
             // Thinking models such as Qwen3 would write hundreds of tokens of reasoning first,
             // which on a CPU means a long wait for no visible gain on this task.

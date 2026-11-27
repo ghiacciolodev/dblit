@@ -42,10 +42,10 @@ pub(super) fn introspect(conn: &Mutex<Connection>) -> Result<Schema, IntrospectE
 
 fn read_objects(conn: &Connection) -> Result<Catalog, IntrospectError> {
     let mut stmt = conn.prepare(
-        "SELECT schema_name, table_name, 'table', estimated_size
+        "SELECT schema_name, table_name, 'table', estimated_size, NULL
          FROM duckdb_tables() WHERE NOT internal AND NOT temporary
          UNION ALL
-         SELECT schema_name, view_name, 'view', NULL
+         SELECT schema_name, view_name, 'view', NULL, sql
          FROM duckdb_views() WHERE NOT internal AND NOT temporary
          ORDER BY 1, 2",
     )?;
@@ -55,6 +55,7 @@ fn read_objects(conn: &Connection) -> Result<Catalog, IntrospectError> {
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, Option<i64>>(3)?,
+            row.get::<_, Option<String>>(4)?,
         ))
     })?;
 
@@ -63,7 +64,7 @@ fn read_objects(conn: &Connection) -> Result<Catalog, IntrospectError> {
         index_of: HashMap::new(),
     };
     for row in rows {
-        let (namespace, name, kind, estimate) = row?;
+        let (namespace, name, kind, estimate, sql) = row?;
         catalog
             .index_of
             .insert(key(&namespace, &name), catalog.tables.len());
@@ -81,6 +82,7 @@ fn read_objects(conn: &Connection) -> Result<Catalog, IntrospectError> {
             indexes: Vec::new(),
             #[allow(clippy::cast_precision_loss)] // An estimate: precision is not the point.
             estimated_rows: estimate.map(|n| n as f64),
+            definition: sql.map(|sql| super::view_body(&sql)),
         });
     }
     Ok(catalog)
@@ -253,6 +255,21 @@ mod tests {
         assert_eq!(
             schema.table("main.big_orders").unwrap().kind,
             TableKind::View
+        );
+        // DuckDB rewrites the text it stores; the filter is what matters.
+        let definition = schema
+            .table("main.big_orders")
+            .unwrap()
+            .definition
+            .clone()
+            .unwrap();
+        assert!(
+            definition.to_lowercase().contains("status = 1"),
+            "{definition}"
+        );
+        assert!(
+            !definition.to_uppercase().starts_with("CREATE"),
+            "{definition}"
         );
         assert_eq!(
             schema.table("main.order_lines").unwrap().primary_key,

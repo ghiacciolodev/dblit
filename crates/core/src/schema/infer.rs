@@ -209,6 +209,7 @@ mod tests {
             primary_key: vec![key.into()],
             indexes: Vec::new(),
             estimated_rows: None,
+            definition: None,
         }
     }
 

@@ -2,7 +2,15 @@ import { Injectable, InjectionToken, computed, inject, signal } from '@angular/c
 import { Channel } from '@tauri-apps/api/core';
 
 import { COMMANDS, Commands } from './ipc/commands';
-import { Answer, AssistantStatus, PullProgress, Step, errorCode, errorMessage } from './ipc/types';
+import {
+  Answer,
+  AssistantStatus,
+  Note,
+  PullProgress,
+  Step,
+  errorCode,
+  errorMessage,
+} from './ipc/types';
 import { SessionStore } from './session.store';
 
 /** What a channel needs to deliver messages; the real one exists only inside Tauri. */
@@ -39,6 +47,8 @@ export class AssistantStore {
   readonly answer = signal<Answer | null>(null);
   readonly error = signal<string | null>(null);
   readonly clarification = signal<Clarification | null>(null);
+  /** What the user wrote about tables and columns of the open database. */
+  readonly notes = signal<Note[]>([]);
 
   readonly ready = computed(() => {
     const status = this.status();
@@ -110,6 +120,37 @@ export class AssistantStore {
 
   async cancel(): Promise<void> {
     await this.commands.cancelAssistant();
+  }
+
+  async loadNotes(): Promise<void> {
+    if (!this.session.database()) {
+      this.notes.set([]);
+      return;
+    }
+    try {
+      this.notes.set(await this.commands.listNotes());
+    } catch {
+      // Notes help the model but are not needed to use it; a failed read leaves none.
+      this.notes.set([]);
+    }
+  }
+
+  note(tableId: string, column: string | null): string {
+    return (
+      this.notes().find((n) => n.table_id === tableId && (n.column ?? null) === column)?.text ?? ''
+    );
+  }
+
+  /** Saves a note; empty text removes it. Unchanged text is not sent. */
+  async saveNote(tableId: string, column: string | null, text: string): Promise<void> {
+    if (text.trim() === this.note(tableId, column).trim()) {
+      return;
+    }
+    try {
+      this.notes.set(await this.commands.saveNote({ table_id: tableId, column, text }));
+    } catch (error) {
+      this.error.set(errorMessage(error));
+    }
   }
 
   private record(step: Step): void {

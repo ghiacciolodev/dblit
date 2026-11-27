@@ -21,6 +21,7 @@ fn table(namespace: Option<&str>, name: &str, columns: &[&str]) -> Table {
         primary_key: vec!["id".into()],
         indexes: Vec::new(),
         estimated_rows: None,
+        definition: None,
     }
 }
 

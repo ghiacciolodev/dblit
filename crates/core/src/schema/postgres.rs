@@ -42,7 +42,8 @@ pub(super) async fn introspect(pool: &PgPool) -> Result<Schema, IntrospectError>
 async fn read_objects(pool: &PgPool) -> Result<Catalog, IntrospectError> {
     // Partitions are left out: the parent table stands for all of them, as in queries.
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::float8
+        "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::float8,
+                CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND {USER_SCHEMAS}
          ORDER BY 1, 2"
@@ -59,6 +60,7 @@ async fn read_objects(pool: &PgPool) -> Result<Catalog, IntrospectError> {
         let kind: String = row.try_get(2)?;
         // -1 means "never analysed"; 0 is a real estimate only after ANALYZE.
         let estimate: f64 = row.try_get(3)?;
+        let definition: Option<String> = row.try_get(4)?;
         catalog
             .index_of
             .insert((namespace.clone(), name.clone()), catalog.tables.len());
@@ -75,6 +77,7 @@ async fn read_objects(pool: &PgPool) -> Result<Catalog, IntrospectError> {
             primary_key: Vec::new(),
             indexes: Vec::new(),
             estimated_rows: (estimate >= 0.0).then_some(estimate),
+            definition: definition.map(|sql| super::view_body(&sql)),
         });
     }
     Ok(catalog)

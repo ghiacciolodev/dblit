@@ -24,6 +24,22 @@ Run `just` to list them. The ones you need most:
 - `just test-int`: integration tests against real Postgres and MySQL. Each test starts its own
   containers; set `DBLIT_TEST_REUSE_DEV_DB=1` in `.env` to use the ones from `just db-up` instead.
 
+## The assistant and its evaluation
+
+The assistant runs a local model through [Ollama](https://ollama.com). Install it, then
+`ollama pull qwen3:4b` (about 2.5 GB, around 4 GB of RAM while loaded). By default the model runs
+on the processor only (`llm.use_gpu = false`); `llm.threads` lowers the load further.
+
+- `cargo run -p dblit-cli -- ask samples/shop.sqlite "Quanti clienti ci sono?"`: one question, with
+  every step printed. `DBLIT_SHOW_PROMPT=1` also prints what the model receives, and `--dry-run`
+  prints only that, without calling the model: the way to work on the prompt without load on
+  the machine.
+- `just eval`: every question in `evals/shop.toml`, scored by comparing results with a known
+  correct query. `--limit 5` for a quick estimate of the duration, `--model` to try another model,
+  `--repairs 0` and `--whole-schema` to measure what the repairs and the table selection add,
+  `--out evals/results/<name>.json` to keep every answer. Results stay out of git: timings depend
+  on the machine.
+
 ## Development databases
 
 `just setup` writes `.env` with random passwords and the certificates in `dev/certs`; both stay

@@ -1,12 +1,13 @@
 import { DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal } from '@angular/core';
 
 import { AssistantStore } from '../../core/assistant.store';
 import { SessionStore } from '../../core/session.store';
+import { NotesEditor } from './notes-editor';
 
 @Component({
   selector: 'app-assistant-panel',
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, NotesEditor],
   templateUrl: './assistant-panel.html',
   styleUrl: './assistant-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -18,6 +19,15 @@ export class AssistantPanel implements OnInit {
   protected readonly draft = signal('');
   /** The download is several gigabytes, so it needs a second click. */
   protected readonly confirmingPull = signal(false);
+
+  constructor() {
+    effect(() => {
+      // Notes belong to one database: reload them whenever another one opens.
+      if (this.session.database()) {
+        void this.assistant.loadNotes();
+      }
+    });
+  }
 
   ngOnInit(): void {
     void this.assistant.check();

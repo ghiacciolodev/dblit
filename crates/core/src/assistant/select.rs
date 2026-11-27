@@ -58,11 +58,24 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("line", "riga"), ("discount", "sconto"), ("account", "conto"), ("company", "azienda"),
     ("department", "reparto"), ("course", "corso"), ("student", "studente"),
     ("teacher", "docente"), ("book", "libro"), ("author", "autore"), ("loan", "prestito"),
+    // Money words name no table: they point to the columns amounts are made of, which is how
+    // the table with order lines gets chosen for a question about revenue.
+    ("revenue", "prezzo"), ("revenue", "quantita"), ("fatturato", "price"), ("fatturato", "quantity"),
+    ("spent", "prezzo"), ("speso", "price"), ("spesa", "price"), ("incasso", "price"),
+    ("sold", "quantita"), ("venduti", "quantity"), ("pezzi", "quantity"),
 ];
 
 /// The tables to show the model, most relevant first, as positions in `schema.tables`.
 #[must_use]
-pub fn choose(schema: &Schema, question: &str, max_tables: usize) -> Vec<usize> {
+///
+/// `holding_values` are tables with a value the question names (a city, a category): they count
+/// as matched even though no word of the question is their name.
+pub fn choose(
+    schema: &Schema,
+    question: &str,
+    max_tables: usize,
+    holding_values: &[usize],
+) -> Vec<usize> {
     let max_tables = max_tables.max(1);
     let words = question_words(question);
     let mut scored: Vec<(usize, u32)> = schema
@@ -84,8 +97,13 @@ pub fn choose(schema: &Schema, question: &str, max_tables: usize) -> Vec<usize> 
                         0
                     }
                 })
-                .sum();
-            (i, score)
+                .sum::<u32>();
+            let named_value = if holding_values.contains(&i) {
+                TABLE_MATCH
+            } else {
+                0
+            };
+            (i, score + named_value)
         })
         .filter(|&(_, score)| score > 0)
         .collect();

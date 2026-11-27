@@ -67,6 +67,16 @@ pub struct HistoryEntry {
     pub error: Option<String>,
 }
 
+/// A note the user wrote about a table, or about one of its columns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Note {
+    pub table_id: String,
+    /// `None` for a note on the whole table.
+    pub column: Option<String>,
+    pub text: String,
+}
+
 /// What happened when a query ran, for the history.
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -196,6 +206,7 @@ impl Store {
             "DELETE FROM diagram_positions WHERE source = ?",
             "DELETE FROM relation_decisions WHERE source = ?",
             "DELETE FROM query_history WHERE source = ?",
+            "DELETE FROM notes WHERE source = ?",
         ] {
             sqlx::query(table).bind(&source).execute(&mut *tx).await?;
         }
@@ -327,6 +338,65 @@ impl Store {
             out.push((row.try_get(0)?, decision));
         }
         Ok(out)
+    }
+
+    /// The user's notes on this database's tables and columns.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be read.
+    pub async fn notes(&self, source: &str) -> Result<Vec<Note>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT table_id, column_name, text FROM notes WHERE source = ?
+             ORDER BY table_id, column_name",
+        )
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let column: String = row.try_get(1)?;
+                Ok(Note {
+                    table_id: row.try_get(0)?,
+                    column: (!column.is_empty()).then_some(column),
+                    text: row.try_get(2)?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(StoreError)
+    }
+
+    /// Saves a note; empty text deletes it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be written.
+    pub async fn save_note(&self, source: &str, note: &Note) -> Result<(), StoreError> {
+        let column = note.column.as_deref().unwrap_or("");
+        let text = note.text.trim();
+        if text.is_empty() {
+            sqlx::query("DELETE FROM notes WHERE source = ? AND table_id = ? AND column_name = ?")
+                .bind(source)
+                .bind(&note.table_id)
+                .bind(column)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
+        sqlx::query(
+            "INSERT INTO notes (source, table_id, column_name, text, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (source, table_id, column_name) DO UPDATE
+             SET text = excluded.text, updated_at = excluded.updated_at",
+        )
+        .bind(source)
+        .bind(&note.table_id)
+        .bind(column)
+        .bind(text)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// # Errors
@@ -487,6 +557,41 @@ fn ms_to_f64(value: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn notes_are_saved_replaced_and_deleted() {
+        let store = Store::in_memory().await.unwrap();
+        let note = |column: Option<&str>, text: &str| Note {
+            table_id: "ordini".into(),
+            column: column.map(str::to_owned),
+            text: text.into(),
+        };
+        store
+            .save_note("a.db", &note(Some("stato"), "4 = x"))
+            .await
+            .unwrap();
+        store
+            .save_note("a.db", &note(Some("stato"), "4 = annullato"))
+            .await
+            .unwrap();
+        store
+            .save_note("a.db", &note(None, "orders"))
+            .await
+            .unwrap();
+        store
+            .save_note("b.db", &note(None, "other file"))
+            .await
+            .unwrap();
+
+        let notes = store.notes("a.db").await.unwrap();
+        assert_eq!(
+            notes,
+            [note(None, "orders"), note(Some("stato"), "4 = annullato")]
+        );
+
+        store.save_note("a.db", &note(None, "   ")).await.unwrap();
+        assert_eq!(store.notes("a.db").await.unwrap().len(), 1);
+    }
 
     #[tokio::test]
     async fn recent_sources_are_ordered_and_checkable() {

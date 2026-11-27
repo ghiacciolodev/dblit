@@ -1,0 +1,550 @@
+# Questions about the `shop` sample (`just seed`), each with a query that gives the right answer.
+#
+# The assistant is right when its result matches the result of gold_sql: values, not column
+# names; extra columns are fine; row order only with order_matters. Gold queries are SQLite and
+# a test runs every one of them on a freshly generated database.
+#
+# Tags: `coded` marks questions that need the meaning of a code (stato 4 = cancelled, tipo A =
+# company) which only schema descriptions provide; they are expected to fail until then.
+# `date-format` marks dates stored in a format other than ISO.
+
+# Easy: one table, one filter or aggregate.
+
+[[question]]
+id = "shop-001"
+question = "Quanti clienti ci sono?"
+difficulty = "easy"
+tags = ["count"]
+gold_sql = "SELECT COUNT(*) FROM clienti"
+
+[[question]]
+id = "shop-002"
+question = "Quanti prodotti ci sono in catalogo?"
+difficulty = "easy"
+tags = ["count"]
+gold_sql = "SELECT COUNT(*) FROM prodotti"
+
+[[question]]
+id = "shop-003"
+question = "Quanti ordini sono stati fatti in totale?"
+difficulty = "easy"
+tags = ["count"]
+gold_sql = "SELECT COUNT(*) FROM ordini"
+
+[[question]]
+id = "shop-004"
+question = "Elenca i nomi dei paesi."
+difficulty = "easy"
+tags = ["list"]
+gold_sql = "SELECT nome FROM paesi"
+
+[[question]]
+id = "shop-005"
+question = "Quanti ordini ci sono per ogni canale?"
+difficulty = "easy"
+tags = ["group"]
+gold_sql = "SELECT canale, COUNT(*) FROM ordini GROUP BY canale"
+
+[[question]]
+id = "shop-006"
+question = "Qual è il prezzo medio dei prodotti?"
+difficulty = "easy"
+tags = ["aggregate"]
+gold_sql = "SELECT AVG(prezzo) FROM prodotti"
+
+[[question]]
+id = "shop-007"
+question = "Qual è il prodotto più caro?"
+difficulty = "easy"
+tags = ["top"]
+gold_sql = "SELECT nome FROM prodotti ORDER BY prezzo DESC LIMIT 1"
+
+[[question]]
+id = "shop-008"
+question = "Quanti clienti non hanno un indirizzo email?"
+difficulty = "easy"
+tags = ["null"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE email IS NULL"
+
+[[question]]
+id = "shop-009"
+question = "Quanti clienti hanno un numero di telefono?"
+difficulty = "easy"
+tags = ["null"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE telefono IS NOT NULL"
+
+[[question]]
+id = "shop-010"
+question = "Quali sono i motivi di reso possibili?"
+difficulty = "easy"
+tags = ["distinct"]
+gold_sql = "SELECT DISTINCT motivo FROM resi"
+
+[[question]]
+id = "shop-011"
+question = "Quanti resi ci sono per ogni motivo?"
+difficulty = "easy"
+tags = ["group"]
+gold_sql = "SELECT motivo, COUNT(*) FROM resi GROUP BY motivo"
+
+[[question]]
+id = "shop-012"
+question = "Quanti ordini sono stati fatti nel 2024?"
+difficulty = "easy"
+tags = ["date"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE strftime('%Y', data) = '2024'"
+
+[[question]]
+id = "shop-013"
+question = "Quanti clienti si sono registrati nel 2025?"
+difficulty = "easy"
+tags = ["date"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE strftime('%Y', data_registrazione) = '2025'"
+
+[[question]]
+id = "shop-014"
+question = "Quante righe d'ordine hanno una quantità maggiore di 2?"
+difficulty = "easy"
+tags = ["filter"]
+gold_sql = "SELECT COUNT(*) FROM righe_ordine WHERE quantita > 2"
+
+[[question]]
+id = "shop-015"
+question = "Elenca le categorie principali, cioè quelle che non hanno una categoria padre."
+difficulty = "easy"
+tags = ["null", "hierarchy"]
+gold_sql = "SELECT nome FROM categorie WHERE id_padre IS NULL"
+
+[[question]]
+id = "shop-016"
+question = "Quanti prodotti costano più di 100 euro?"
+difficulty = "easy"
+tags = ["filter"]
+gold_sql = "SELECT COUNT(*) FROM prodotti WHERE prezzo > 100"
+
+[[question]]
+id = "shop-017"
+question = "Qual è la data del primo ordine e quella dell'ultimo?"
+difficulty = "easy"
+tags = ["date", "aggregate"]
+gold_sql = "SELECT MIN(data), MAX(data) FROM ordini"
+
+[[question]]
+id = "shop-018"
+question = "How many orders were placed through the app?"
+difficulty = "easy"
+tags = ["english", "filter"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE canale = 'app'"
+
+[[question]]
+id = "shop-019"
+question = "How many cities are there?"
+difficulty = "easy"
+tags = ["english", "count"]
+gold_sql = "SELECT COUNT(*) FROM citta"
+
+[[question]]
+id = "shop-020"
+question = "Quante città ci sono per ogni codice paese?"
+difficulty = "easy"
+tags = ["group"]
+gold_sql = "SELECT codice_paese, COUNT(*) FROM citta GROUP BY codice_paese"
+
+[[question]]
+id = "shop-021"
+question = "Quanti prodotti non sono più attivi?"
+difficulty = "easy"
+tags = ["filter"]
+gold_sql = "SELECT COUNT(*) FROM prodotti WHERE attivo = 0"
+
+# Medium: joins, grouping across tables, dates.
+
+[[question]]
+id = "shop-030"
+question = "Quali sono i 5 clienti che hanno speso di più? Mostra nome, cognome e totale speso."
+difficulty = "medium"
+tags = ["join", "top", "revenue"]
+order_matters = true
+gold_sql = """
+SELECT c.nome, c.cognome, SUM(r.quantita * r.prezzo) AS totale
+FROM clienti c
+JOIN ordini o ON o.cliente_id = c.id
+JOIN righe_ordine r ON r.ordine_id = o.id
+GROUP BY c.id, c.nome, c.cognome
+ORDER BY totale DESC
+LIMIT 5
+"""
+
+[[question]]
+id = "shop-031"
+question = "Qual è il fatturato totale per categoria di prodotto?"
+difficulty = "medium"
+tags = ["join", "revenue"]
+gold_sql = """
+SELECT k.nome, SUM(r.quantita * r.prezzo)
+FROM righe_ordine r
+JOIN prodotti p ON p.id = r.prodotto_id
+JOIN categorie k ON k.id = p.categoria_id
+GROUP BY k.nome
+"""
+
+[[question]]
+id = "shop-032"
+question = "Quanti clienti abitano a Milano?"
+difficulty = "medium"
+tags = ["join", "value"]
+gold_sql = """
+SELECT COUNT(*) FROM clienti c JOIN citta t ON t.id = c.id_citta WHERE t.nome = 'Milano'
+"""
+
+[[question]]
+id = "shop-033"
+question = "Quanti clienti ci sono per ogni paese? Mostra il nome del paese."
+difficulty = "medium"
+tags = ["join", "group"]
+gold_sql = """
+SELECT p.nome, COUNT(*)
+FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+GROUP BY p.nome
+"""
+
+[[question]]
+id = "shop-034"
+question = "Which country has the most customers?"
+difficulty = "medium"
+tags = ["english", "join", "top"]
+gold_sql = """
+SELECT p.nome
+FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+GROUP BY p.nome
+ORDER BY COUNT(*) DESC
+LIMIT 1
+"""
+
+[[question]]
+id = "shop-035"
+question = "Fatturato mese per mese nel 2025, in ordine di mese."
+difficulty = "medium"
+tags = ["join", "date", "revenue"]
+order_matters = true
+gold_sql = """
+SELECT strftime('%Y-%m', o.data) AS mese, SUM(r.quantita * r.prezzo)
+FROM ordini o
+JOIN righe_ordine r ON r.ordine_id = o.id
+WHERE strftime('%Y', o.data) = '2025'
+GROUP BY mese
+ORDER BY mese
+"""
+
+[[question]]
+id = "shop-036"
+question = "Quanti prodotti attivi ci sono per categoria?"
+difficulty = "medium"
+tags = ["join", "group"]
+gold_sql = """
+SELECT k.nome, COUNT(*)
+FROM prodotti p JOIN categorie k ON k.id = p.categoria_id
+WHERE p.attivo = 1
+GROUP BY k.nome
+"""
+
+[[question]]
+id = "shop-037"
+question = "Qual è il motivo di reso più frequente?"
+difficulty = "medium"
+tags = ["group", "top"]
+gold_sql = "SELECT motivo FROM resi GROUP BY motivo ORDER BY COUNT(*) DESC LIMIT 1"
+
+[[question]]
+id = "shop-038"
+question = "Qual è stato il fatturato totale del 2025?"
+difficulty = "medium"
+tags = ["join", "date", "revenue"]
+gold_sql = """
+SELECT SUM(r.quantita * r.prezzo)
+FROM ordini o JOIN righe_ordine r ON r.ordine_id = o.id
+WHERE strftime('%Y', o.data) = '2025'
+"""
+
+[[question]]
+id = "shop-039"
+question = "Quanti ordini ci sono per ogni anno?"
+difficulty = "medium"
+tags = ["date", "group"]
+gold_sql = "SELECT strftime('%Y', data), COUNT(*) FROM ordini GROUP BY strftime('%Y', data)"
+
+[[question]]
+id = "shop-040"
+question = "Quante righe ha in media un ordine?"
+difficulty = "medium"
+tags = ["subquery", "aggregate"]
+gold_sql = """
+SELECT AVG(n) FROM (SELECT COUNT(*) AS n FROM righe_ordine GROUP BY ordine_id)
+"""
+
+[[question]]
+id = "shop-041"
+question = "Qual è il fatturato totale per ogni canale di vendita?"
+difficulty = "medium"
+tags = ["join", "group", "revenue"]
+gold_sql = """
+SELECT o.canale, SUM(r.quantita * r.prezzo)
+FROM ordini o JOIN righe_ordine r ON r.ordine_id = o.id
+GROUP BY o.canale
+"""
+
+[[question]]
+id = "shop-042"
+question = "Quali città hanno più di 40 clienti?"
+difficulty = "medium"
+tags = ["join", "having"]
+gold_sql = """
+SELECT t.nome FROM clienti c JOIN citta t ON t.id = c.id_citta
+GROUP BY t.id, t.nome HAVING COUNT(*) > 40
+"""
+
+[[question]]
+id = "shop-043"
+question = "Quanti clienti non hanno mai fatto un ordine?"
+difficulty = "medium"
+tags = ["anti-join"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE id NOT IN (SELECT cliente_id FROM ordini)"
+
+[[question]]
+id = "shop-044"
+question = "Quanti clienti si sono registrati in ogni anno?"
+difficulty = "medium"
+tags = ["date", "group"]
+gold_sql = """
+SELECT strftime('%Y', data_registrazione), COUNT(*) FROM clienti
+GROUP BY strftime('%Y', data_registrazione)
+"""
+
+[[question]]
+id = "shop-045"
+question = "What is the average product price in each category?"
+difficulty = "medium"
+tags = ["english", "join", "group"]
+gold_sql = """
+SELECT k.nome, AVG(p.prezzo) FROM prodotti p JOIN categorie k ON k.id = p.categoria_id
+GROUP BY k.nome
+"""
+
+[[question]]
+id = "shop-046"
+question = "Quante città italiane ci sono?"
+difficulty = "medium"
+tags = ["join", "value"]
+gold_sql = """
+SELECT COUNT(*) FROM citta t JOIN paesi p ON p.codice = t.codice_paese WHERE p.nome = 'Italia'
+"""
+
+[[question]]
+id = "shop-047"
+question = "Elenca le sottocategorie di Elettronica."
+difficulty = "medium"
+tags = ["hierarchy", "self-join"]
+gold_sql = """
+SELECT c.nome FROM categorie c JOIN categorie p ON p.id = c.id_padre WHERE p.nome = 'Elettronica'
+"""
+
+[[question]]
+id = "shop-048"
+question = "Quanti ordini ci sono ancora aperti?"
+difficulty = "medium"
+tags = ["view"]
+gold_sql = "SELECT COUNT(*) FROM ordini_aperti"
+
+[[question]]
+id = "shop-049"
+question = "Quali sono i 3 prodotti con il fatturato più alto?"
+difficulty = "medium"
+tags = ["join", "top", "revenue"]
+order_matters = true
+gold_sql = """
+SELECT p.nome, SUM(r.quantita * r.prezzo) AS fatturato
+FROM righe_ordine r JOIN prodotti p ON p.id = r.prodotto_id
+GROUP BY p.id, p.nome
+ORDER BY fatturato DESC
+LIMIT 3
+"""
+
+[[question]]
+id = "shop-050"
+question = "Quanti pezzi sono stati venduti in tutto per ogni categoria?"
+difficulty = "medium"
+tags = ["join", "group"]
+gold_sql = """
+SELECT k.nome, SUM(r.quantita)
+FROM righe_ordine r
+JOIN prodotti p ON p.id = r.prodotto_id
+JOIN categorie k ON k.id = p.categoria_id
+GROUP BY k.nome
+"""
+
+# Hard: several steps, subqueries, composite keys, hierarchies.
+
+[[question]]
+id = "shop-060"
+question = "Qual è il valore medio di un ordine?"
+difficulty = "hard"
+tags = ["subquery", "revenue"]
+gold_sql = """
+SELECT AVG(totale) FROM (
+  SELECT SUM(quantita * prezzo) AS totale FROM righe_ordine GROUP BY ordine_id
+)
+"""
+
+[[question]]
+id = "shop-061"
+question = "Quanti prodotti ci sono nella categoria Sport, comprese le sue sottocategorie?"
+difficulty = "hard"
+tags = ["hierarchy", "subquery"]
+gold_sql = """
+SELECT COUNT(*) FROM prodotti
+WHERE categoria_id IN (
+  SELECT id FROM categorie WHERE nome = 'Sport'
+  UNION
+  SELECT c.id FROM categorie c JOIN categorie p ON p.id = c.id_padre WHERE p.nome = 'Sport'
+)
+"""
+
+[[question]]
+id = "shop-062"
+question = "Quanti clienti hanno comprato usando tutti e tre i canali?"
+difficulty = "hard"
+tags = ["having", "subquery"]
+gold_sql = """
+SELECT COUNT(*) FROM (
+  SELECT cliente_id FROM ordini GROUP BY cliente_id HAVING COUNT(DISTINCT canale) = 3
+)
+"""
+
+[[question]]
+id = "shop-063"
+question = "Quanti resi ci sono per ogni categoria di prodotto?"
+difficulty = "hard"
+tags = ["join", "composite-key"]
+gold_sql = """
+SELECT k.nome, COUNT(*)
+FROM resi s
+JOIN righe_ordine r ON r.ordine_id = s.ordine_id AND r.riga = s.riga
+JOIN prodotti p ON p.id = r.prodotto_id
+JOIN categorie k ON k.id = p.categoria_id
+GROUP BY k.nome
+"""
+
+[[question]]
+id = "shop-064"
+question = "Che percentuale degli ordini è stata fatta online, cioè via web o app? Dai un numero da 0 a 100."
+difficulty = "hard"
+tags = ["ratio"]
+gold_sql = """
+SELECT 100.0 * SUM(CASE WHEN canale IN ('web', 'app') THEN 1 ELSE 0 END) / COUNT(*) FROM ordini
+"""
+
+[[question]]
+id = "shop-065"
+question = "What is the total revenue for each country?"
+difficulty = "hard"
+tags = ["english", "join", "revenue"]
+gold_sql = """
+SELECT p.nome, SUM(r.quantita * r.prezzo)
+FROM righe_ordine r
+JOIN ordini o ON o.id = r.ordine_id
+JOIN clienti c ON c.id = o.cliente_id
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+GROUP BY p.nome
+"""
+
+[[question]]
+id = "shop-066"
+question = "Quanti prodotti diversi ha comprato in media ogni cliente che ha fatto almeno un ordine?"
+difficulty = "hard"
+tags = ["subquery", "distinct"]
+gold_sql = """
+SELECT AVG(n) FROM (
+  SELECT o.cliente_id, COUNT(DISTINCT r.prodotto_id) AS n
+  FROM ordini o JOIN righe_ordine r ON r.ordine_id = o.id
+  GROUP BY o.cliente_id
+)
+"""
+
+[[question]]
+id = "shop-067"
+question = "Quanti prodotti non sono mai stati resi?"
+difficulty = "hard"
+tags = ["anti-join", "composite-key"]
+gold_sql = """
+SELECT COUNT(*) FROM prodotti WHERE id NOT IN (
+  SELECT r.prodotto_id FROM resi s
+  JOIN righe_ordine r ON r.ordine_id = s.ordine_id AND r.riga = s.riga
+)
+"""
+
+[[question]]
+id = "shop-068"
+question = "Per ogni anno, qual è stato il fatturato medio per ordine?"
+difficulty = "hard"
+tags = ["subquery", "date", "revenue"]
+gold_sql = """
+SELECT anno, AVG(totale) FROM (
+  SELECT strftime('%Y', o.data) AS anno, o.id, SUM(r.quantita * r.prezzo) AS totale
+  FROM ordini o JOIN righe_ordine r ON r.ordine_id = o.id
+  GROUP BY o.id
+)
+GROUP BY anno
+"""
+
+# Coded columns and odd date formats: need descriptions or sample values (stage 7).
+
+[[question]]
+id = "shop-080"
+question = "Quanti ordini sono stati annullati?"
+difficulty = "medium"
+tags = ["coded"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE stato = 4"
+
+[[question]]
+id = "shop-081"
+question = "Quanti ordini sono stati spediti nel 2025?"
+difficulty = "medium"
+tags = ["coded", "date"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE stato = 3 AND strftime('%Y', data) = '2025'"
+
+[[question]]
+id = "shop-082"
+question = "Quanti clienti sono aziende?"
+difficulty = "medium"
+tags = ["coded"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE tipo = 'A'"
+
+[[question]]
+id = "shop-083"
+question = "Qual è stato il fatturato del 2025 senza contare gli ordini annullati?"
+difficulty = "hard"
+tags = ["coded", "join", "revenue"]
+gold_sql = """
+SELECT SUM(r.quantita * r.prezzo)
+FROM ordini o JOIN righe_ordine r ON r.ordine_id = o.id
+WHERE strftime('%Y', o.data) = '2025' AND o.stato <> 4
+"""
+
+[[question]]
+id = "shop-084"
+question = "Quanti resi sono stati registrati nel 2025?"
+difficulty = "medium"
+tags = ["date-format"]
+gold_sql = "SELECT COUNT(*) FROM resi WHERE substr(data_reso, 7, 4) = '2025'"
+
+[[question]]
+id = "shop-085"
+question = "Quanti clienti privati ci sono?"
+difficulty = "medium"
+tags = ["coded"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE tipo = 'P'"

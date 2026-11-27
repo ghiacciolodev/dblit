@@ -39,8 +39,13 @@ pub(super) async fn introspect(pool: &MySqlPool) -> Result<Schema, IntrospectErr
 
 async fn read_objects(pool: &MySqlPool) -> Result<Catalog, IntrospectError> {
     let rows = sqlx::query(
-        "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_TYPE AS CHAR), CAST(TABLE_ROWS AS SIGNED)
-         FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME",
+        // VIEW_DEFINITION is empty when the user lacks SHOW VIEW; the view is still listed.
+        "SELECT CAST(t.TABLE_NAME AS CHAR), CAST(t.TABLE_TYPE AS CHAR), CAST(t.TABLE_ROWS AS SIGNED),
+                CAST(v.VIEW_DEFINITION AS CHAR)
+         FROM information_schema.TABLES t
+         LEFT JOIN information_schema.VIEWS v
+           ON v.TABLE_SCHEMA = t.TABLE_SCHEMA AND v.TABLE_NAME = t.TABLE_NAME
+         WHERE t.TABLE_SCHEMA = DATABASE() ORDER BY t.TABLE_NAME",
     )
     .fetch_all(pool)
     .await?;
@@ -52,6 +57,7 @@ async fn read_objects(pool: &MySqlPool) -> Result<Catalog, IntrospectError> {
         let name: String = row.try_get(0)?;
         let kind: String = row.try_get(1)?;
         let estimate: Option<i64> = row.try_get(2)?;
+        let definition: Option<String> = row.try_get(3)?;
         catalog
             .index_of
             .insert(name.to_lowercase(), catalog.tables.len());
@@ -69,6 +75,9 @@ async fn read_objects(pool: &MySqlPool) -> Result<Catalog, IntrospectError> {
             indexes: Vec::new(),
             #[allow(clippy::cast_precision_loss)] // An estimate: precision is not the point.
             estimated_rows: estimate.map(|n| n as f64),
+            definition: definition
+                .filter(|sql| !sql.trim().is_empty())
+                .map(|sql| super::view_body(&sql)),
         });
     }
     Ok(catalog)

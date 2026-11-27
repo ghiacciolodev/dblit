@@ -106,6 +106,7 @@ async fn ask_with(model: &Scripted, fx: &Fixture, question: &str) -> (Answer, Ve
         model,
         &fx.db,
         &fx.schema,
+        &Facts::default(),
         question,
         &settings(),
         &|step| steps.lock().unwrap().push(step),
@@ -154,8 +155,15 @@ async fn a_correct_query_runs_on_the_first_attempt() {
             .content
             .contains("customer_id INTEGER -> customers.id")
     );
+    // Examples on the real tables come before the question, as earlier turns.
+    assert!(request.messages[1].content.starts_with("How many orders"));
+    assert!(
+        request.messages[2]
+            .content
+            .contains("GROUP BY p.id, p.name")
+    );
     assert_eq!(
-        request.messages[1].content,
+        request.messages.last().unwrap().content,
         "Quanti ordini ha ogni cliente?"
     );
 }
@@ -243,11 +251,16 @@ async fn a_missing_table_is_added_and_the_question_asked_again() {
             .content
             .contains("TABLE order_lines")
     );
-    assert_eq!(
-        requests[1].messages.len(),
-        2,
-        "the conversation starts over"
+    // The first round's reply is not carried over: the conversation starts over.
+    assert!(
+        requests[1]
+            .messages
+            .iter()
+            .all(|m| !m.content.contains("\"missing_tables\":[\"order_lines\"]")),
+        "{:?}",
+        requests[1].messages
     );
+    assert_eq!(requests[1].messages.last().unwrap().content, "customers");
     assert_eq!(
         steps
             .iter()
@@ -373,6 +386,7 @@ async fn an_english_question_finds_tables_named_in_italian() {
         &schema,
         "Which country has the most customers?",
         8,
+        &[],
     ));
     assert!(
         chosen[..2].contains(&"paesi".to_owned()) && chosen[..2].contains(&"clienti".to_owned()),
@@ -386,6 +400,7 @@ async fn an_english_question_finds_tables_named_in_italian() {
         &schema,
         "Quanti clienti abitano a Milano?",
         8,
+        &[],
     ));
     assert_eq!(chosen, ["clienti", "citta"]);
 }
@@ -431,6 +446,7 @@ async fn cancelling_stops_before_the_model_is_asked() {
         &model,
         &fx.db,
         &fx.schema,
+        &Facts::default(),
         "anything",
         &settings(),
         &|_| {},
@@ -449,6 +465,7 @@ async fn an_empty_question_is_rejected() {
         &model,
         &fx.db,
         &fx.schema,
+        &Facts::default(),
         "   ",
         &settings(),
         &|_| {},
@@ -473,13 +490,14 @@ async fn tables_between_two_matches_are_added_to_connect_them() {
         &fx.schema,
         "quantity bought by each customer",
         8,
+        &[],
     ));
     assert_eq!(chosen[0], "customers");
     assert!(chosen.contains(&"order_lines".to_owned()), "{chosen:?}");
     assert!(chosen.contains(&"orders".to_owned()), "{chosen:?}");
 
     // With no word in common, a small schema goes in whole.
-    let all = ids(select::choose(&fx.schema, "xyz", 8));
+    let all = ids(select::choose(&fx.schema, "xyz", 8, &[]));
     assert_eq!(all.len(), fx.schema.tables.len());
 }
 
@@ -487,7 +505,7 @@ async fn tables_between_two_matches_are_added_to_connect_them() {
 async fn the_context_shrinks_to_fit_the_budget() {
     let fx = fixture().await;
     let all: Vec<usize> = (0..fx.schema.tables.len()).collect();
-    let full = context::render(&fx.schema, &all, 10_000);
+    let full = context::render(&fx.schema, &Facts::default(), &all, 10_000);
     assert!(full.compacted.is_empty() && full.dropped.is_empty());
     assert!(
         full.text.contains("PRIMARY KEY (order_id, line_no)"),
@@ -497,9 +515,53 @@ async fn the_context_shrinks_to_fit_the_budget() {
 
     let tight = context::render(
         &fx.schema,
+        &Facts::default(),
         &all,
         crate::llm::estimate_tokens(&full.text) / 2,
     );
     assert!(!tight.compacted.is_empty() || !tight.dropped.is_empty());
     assert!(tight.text.len() < full.text.len());
+}
+
+#[tokio::test]
+async fn values_notes_and_question_notes_reach_the_model() {
+    let fx = fixture().await;
+    let mut facts = facts::gather(&fx.db, &fx.schema, &CancellationToken::new()).await;
+    facts.set_notes([(
+        "orders".into(),
+        Some("status".into()),
+        "1 = paid, 2 = shipped".into(),
+    )]);
+    let model = Scripted::new(&[query("", "SELECT COUNT(*) FROM orders WHERE status = 1")]);
+    let answer = ask(
+        &model,
+        &fx.db,
+        &fx.schema,
+        &facts,
+        "How many orders were paid in 2025?",
+        &settings(),
+        &|_| {},
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(answer, Answer::Query { .. }), "{answer:?}");
+
+    let request = &model.requests()[0];
+    let system = &request.messages[0].content;
+    assert!(
+        system.contains("status INTEGER -- 1 = paid, 2 = shipped; values: 1, 2"),
+        "{system}"
+    );
+    // Customers hold names and emails: their values never reach the model.
+    assert!(
+        !system.contains("Ada") && !system.contains("example.com"),
+        "{system}"
+    );
+    let question = &request.messages.last().unwrap().content;
+    assert!(
+        question.starts_with("How many orders were paid in 2025?\n\nNotes:"),
+        "{question}"
+    );
+    assert!(question.contains("2025 is a year"), "{question}");
 }

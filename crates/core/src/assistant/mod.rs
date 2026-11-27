@@ -12,6 +12,9 @@
 //! error messages.
 
 pub mod context;
+pub mod examples;
+pub mod facts;
+pub mod hints;
 pub mod prompt;
 pub mod select;
 
@@ -27,11 +30,15 @@ use crate::guard::{GuardContext, guard};
 use crate::llm::{GenerateRequest, LlmError, Message, Provider, Role};
 use crate::schema::Schema;
 
+use facts::Facts;
 use prompt::Reply;
 
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub max_tables: usize,
+    /// Every table goes to the model instead of the ones chosen by name: only for comparing the
+    /// two approaches in the evaluation.
+    pub whole_schema: bool,
     pub schema_budget_tokens: u32,
     pub max_repair_attempts: u8,
     /// A reply is a short plan and one query; this bounds a model that starts rambling.
@@ -51,6 +58,7 @@ impl Settings {
     ) -> Self {
         Self {
             max_tables: 8,
+            whole_schema: false,
             schema_budget_tokens,
             max_repair_attempts,
             max_output_tokens: 768,
@@ -65,6 +73,9 @@ impl Settings {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
+    /// Reading the values of short code lists, once per database: the first question waits for
+    /// it, the next ones reuse it.
+    ReadingValues,
     /// Tables chosen for the question, by id. `left_out` did not fit the token budget.
     Tables {
         tables: Vec<String>,
@@ -156,8 +167,11 @@ enum Verdict {
 /// The messages sent so far and what the model has not seen yet.
 struct Conversation<'a> {
     schema: &'a Schema,
+    facts: &'a Facts,
     settings: &'a Settings,
     question: &'a str,
+    /// What reading the question found, sent under it.
+    notes: Vec<String>,
     on_step: &'a (dyn Fn(Step) + Send + Sync),
     chosen: Vec<usize>,
     messages: Vec<Message>,
@@ -170,16 +184,28 @@ struct Conversation<'a> {
 impl<'a> Conversation<'a> {
     fn start(
         schema: &'a Schema,
+        facts: &'a Facts,
         settings: &'a Settings,
         question: &'a str,
         on_step: &'a (dyn Fn(Step) + Send + Sync),
     ) -> Self {
+        let hits = facts.values_in(question);
+        let holding_values: Vec<usize> = hits
+            .iter()
+            .filter_map(|h| schema.tables.iter().position(|t| t.id == h.table_id))
+            .collect();
         let mut conversation = Self {
             schema,
+            facts,
             settings,
             question,
+            notes: hints::for_question(question, schema, &hits),
             on_step,
-            chosen: select::choose(schema, question, settings.max_tables),
+            chosen: if settings.whole_schema {
+                (0..schema.tables.len()).collect()
+            } else {
+                select::choose(schema, question, settings.max_tables, &holding_values)
+            },
             messages: Vec::new(),
             unsent: String::new(),
             failed: Vec::new(),
@@ -194,6 +220,7 @@ impl<'a> Conversation<'a> {
     fn open(&mut self) {
         let rendered = context::render(
             self.schema,
+            self.facts,
             &self.chosen,
             self.settings.schema_budget_tokens,
         );
@@ -208,11 +235,21 @@ impl<'a> Conversation<'a> {
             left_out: ids(&rendered.dropped),
         });
         let system = prompt::system(self.schema.dialect, &rendered.text);
-        self.unsent = format!("{system}\n\n{}", self.question);
-        self.messages = vec![
-            Message::new(Role::System, system),
-            Message::new(Role::User, self.question),
-        ];
+        let question = prompt::question(self.question, &self.notes);
+        let mut messages = vec![Message::new(Role::System, system)];
+        // Examples go in as earlier turns: the model sees questions on these very tables
+        // answered in the exact format it must use.
+        for example in examples::build(self.schema, self.facts, &rendered.included) {
+            messages.push(Message::new(Role::User, example.question));
+            messages.push(Message::new(Role::Assistant, example.reply));
+        }
+        messages.push(Message::new(Role::User, question));
+        self.unsent = messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.messages = messages;
     }
 
     fn request(&mut self, attempt: u8) -> GenerateRequest {
@@ -257,10 +294,13 @@ impl<'a> Conversation<'a> {
 ///
 /// Fails when the question is empty, the model cannot be reached or the user cancels. Queries
 /// that keep failing are not an error: they come back as [`Answer::Failed`].
+// The inputs are independent of each other; a struct around them would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub async fn ask<P: Provider>(
     provider: &P,
     db: &Database,
     schema: &Schema,
+    facts: &Facts,
     question: &str,
     settings: &Settings,
     on_step: &(dyn Fn(Step) + Send + Sync),
@@ -274,7 +314,7 @@ pub async fn ask<P: Provider>(
         return Err(AssistError::EmptySchema);
     }
 
-    let mut conversation = Conversation::start(schema, settings, question, on_step);
+    let mut conversation = Conversation::start(schema, facts, settings, question, on_step);
     let mut attempt = 0u8;
     let mut widened = false;
     let mut join_warning_retried = false;

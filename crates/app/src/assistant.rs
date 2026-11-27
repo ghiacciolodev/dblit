@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
+use dblit_core::config::SampleRowsPolicy;
 use dblit_core::llm::{LlmError, LocalModel, PullProgress};
-use dblit_core::store::Outcome;
+use dblit_core::store::{Note, Outcome};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -149,12 +150,29 @@ pub async fn ask_assistant(
     let sink = move |step: Step| {
         let _ = on_step.send(step);
     };
+    // Values are data. A model on this computer may see them unless the user said never; one on
+    // another machine only if the user said always.
+    let policy = config.privacy.sample_rows_to_model;
+    let allow_values = match policy {
+        SampleRowsPolicy::Always => true,
+        SampleRowsPolicy::Ask => state.ollama.is_local(),
+        SampleRowsPolicy::Never => false,
+    };
+    let known = session
+        .facts(
+            &state.store,
+            allow_values,
+            || sink(Step::ReadingValues),
+            &token,
+        )
+        .await?;
     // Questions and SQL can contain data, so they are logged only at debug level.
     tracing::debug!(%question, "assistant question");
     let outcome = assistant::ask(
         &state.ollama,
         &session.db,
         &schema,
+        &known,
         &question,
         &settings,
         &sink,
@@ -186,6 +204,35 @@ pub async fn ask_assistant(
         "assistant finished"
     );
     Ok(answer)
+}
+
+/// Notes are free text for the model to read; this is plenty for "1 = new, 2 = paid, ...".
+const MAX_NOTE_LEN: usize = 2000;
+
+/// The user's notes on the open database's tables and columns.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_notes(state: State<'_, AppState>) -> Result<Vec<Note>, CommandError> {
+    let session = current(&state).await?;
+    Ok(state.store.notes(&session.source).await?)
+}
+
+/// Saves a note on a table or one of its columns; empty text removes it. Returns every note.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_note(note: Note, state: State<'_, AppState>) -> Result<Vec<Note>, CommandError> {
+    let session = current(&state).await?;
+    let schema = session.schema()?;
+    let known = schema.table(&note.table_id).is_some_and(|table| {
+        note.column
+            .as_deref()
+            .is_none_or(|c| table.columns.iter().any(|col| col.name == c))
+    });
+    if !known || note.text.len() > MAX_NOTE_LEN {
+        return Err(CommandError::new(ErrorCode::InvalidInput, "invalid note"));
+    }
+    state.store.save_note(&session.source, &note).await?;
+    Ok(state.store.notes(&session.source).await?)
 }
 
 #[tauri::command]

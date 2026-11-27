@@ -94,6 +94,8 @@ fn client(url: &str) -> Ollama {
         model: "qwen3:4b".into(),
         context_tokens: 8192,
         keep_alive_minutes: 10,
+        use_gpu: false,
+        threads: 3,
     })
     .unwrap()
 }
@@ -159,6 +161,8 @@ async fn streams_a_reply_and_sends_the_settings() {
     assert_eq!(body["format"], json!({ "type": "object" }));
     assert_eq!(body["options"]["num_ctx"], 8192);
     assert_eq!(body["options"]["num_predict"], 512);
+    assert_eq!(body["options"]["num_gpu"], 0);
+    assert_eq!(body["options"]["num_thread"], 3);
     assert_eq!(body["options"]["temperature"], 0.0);
     assert_eq!(body["messages"][0]["role"], "system");
     assert_eq!(body["messages"][1]["content"], "hello");

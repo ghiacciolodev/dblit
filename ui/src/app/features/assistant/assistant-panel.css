@@ -116,6 +116,16 @@ summary {
   color: var(--danger);
 }
 
+.notes {
+  margin: 0.5rem 0.75rem 0;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.notes p {
+  margin: 0.25rem 0 0.5rem;
+}
+
 .ask {
   display: grid;
   grid-template-columns: 1fr auto;

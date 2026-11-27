@@ -1,0 +1,441 @@
+//! What the database itself says about its columns, gathered by code before the model is asked:
+//! the distinct values of columns that have few of them, and an example of how text dates are
+//! written. Plus the notes the user wrote about tables and columns.
+//!
+//! A small model cannot guess that `stato = 4` means cancelled, that the sales channels are
+//! `web`, `app` and `negozio`, or that `data_reso` is written `15/03/2025`. Reading a few values
+//! costs milliseconds and removes most of the guessing. Values are read from a bounded sample
+//! with a timeout, so a large table on a server costs no more than a small one.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use tokio_util::sync::CancellationToken;
+
+use super::context::{quote, sql_name};
+use crate::connect::Database;
+use crate::exec::{self, Cell};
+use crate::guard::{GuardContext, guard};
+use crate::schema::{Schema, Table, TableKind};
+
+/// Distinct values kept per column. Columns with more are not code lists.
+const MAX_VALUES: usize = 50;
+/// Rows read per column: enough to find every code of a code list, cheap on any table.
+const SAMPLE_ROWS: u32 = 10_000;
+/// A value longer than this is free text, not a code.
+const MAX_VALUE_LEN: usize = 40;
+const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
+/// Upper bound on the whole pass, for schemas with hundreds of columns.
+const TOTAL_BUDGET: Duration = Duration::from_secs(20);
+
+/// Parts of column names that hold personal data. Their values never go to the model, and in a
+/// table of people the name columns are left out too.
+const PERSONAL: &[&str] = &[
+    "email",
+    "mail",
+    "telefono",
+    "phone",
+    "cellulare",
+    "mobile",
+    "fiscale",
+    "fiscal",
+    "tax",
+    "iban",
+    "password",
+    "pwd",
+    "token",
+    "secret",
+    "indirizzo",
+    "address",
+    "cognome",
+    "surname",
+    "lastname",
+    "last_name",
+    "nascita",
+    "birth",
+    "ssn",
+    "passport",
+    "passaporto",
+    "carta",
+    "card",
+    "cap",
+    "zip",
+    "postcode",
+];
+/// Name columns, personal only in a table of people.
+const NAMES: &[&str] = &["nome", "name", "first_name", "firstname"];
+
+/// One value as the model should write it in SQL: quoted text or a bare number.
+pub type Literal = String;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ColumnFacts {
+    /// Every distinct value when `complete`, otherwise empty.
+    pub values: Vec<Literal>,
+    pub complete: bool,
+    /// For text dates and times, one value showing how they are written.
+    pub example: Option<Literal>,
+}
+
+/// A value of the database written in the question, such as a city name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueHit {
+    pub table_id: String,
+    pub column: String,
+    pub value: Literal,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    columns: HashMap<(String, String), ColumnFacts>,
+    table_notes: HashMap<String, String>,
+    column_notes: HashMap<(String, String), String>,
+}
+
+impl Facts {
+    #[must_use]
+    pub fn column(&self, table_id: &str, column: &str) -> Option<&ColumnFacts> {
+        self.columns
+            .get(&(table_id.to_owned(), column.to_lowercase()))
+    }
+
+    #[must_use]
+    pub fn table_note(&self, table_id: &str) -> Option<&str> {
+        self.table_notes.get(table_id).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn column_note(&self, table_id: &str, column: &str) -> Option<&str> {
+        self.column_notes
+            .get(&(table_id.to_owned(), column.to_lowercase()))
+            .map(String::as_str)
+    }
+
+    /// Replaces the user's notes; the column facts stay.
+    pub fn set_notes(&mut self, notes: impl IntoIterator<Item = (String, Option<String>, String)>) {
+        self.table_notes.clear();
+        self.column_notes.clear();
+        for (table, column, text) in notes {
+            let text = text.trim().to_owned();
+            if text.is_empty() {
+                continue;
+            }
+            match column {
+                Some(column) => {
+                    self.column_notes
+                        .insert((table, column.to_lowercase()), text);
+                }
+                None => {
+                    self.table_notes.insert(table, text);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert(&mut self, table_id: &str, column: &str, facts: ColumnFacts) {
+        self.columns
+            .insert((table_id.to_owned(), column.to_lowercase()), facts);
+    }
+
+    /// Text values of code lists that appear in the question, longest first so `Monaco di
+    /// Baviera` wins over a shorter value inside it.
+    #[must_use]
+    pub fn values_in(&self, question: &str) -> Vec<ValueHit> {
+        let question = format!(" {} ", fold(question));
+        let mut hits: Vec<ValueHit> = Vec::new();
+        for ((table_id, column), facts) in &self.columns {
+            for value in &facts.values {
+                let Some(text) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) else {
+                    // Numbers in a question are years, quantities and limits far more often
+                    // than codes.
+                    continue;
+                };
+                let text = fold(&text.replace("''", "'"));
+                if text.chars().count() < 3 {
+                    continue;
+                }
+                if question.contains(&format!(" {text} ")) {
+                    hits.push(ValueHit {
+                        table_id: table_id.clone(),
+                        column: column.clone(),
+                        value: value.clone(),
+                    });
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.value
+                .len()
+                .cmp(&a.value.len())
+                .then_with(|| a.table_id.cmp(&b.table_id))
+                .then_with(|| a.column.cmp(&b.column))
+        });
+        hits
+    }
+}
+
+/// Lower case with punctuation turned into spaces, so `Milano?` and `"Milano"` match `milano`.
+fn fold(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '\'' {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Reads the column facts of `schema`. Never fails: a column that cannot be read is skipped,
+/// and the pass stops early when it runs out of time or is cancelled.
+pub async fn gather(db: &Database, schema: &Schema, cancel: &CancellationToken) -> Facts {
+    let started = Instant::now();
+    let mut facts = Facts::default();
+    for table in schema.tables.iter().filter(|t| t.kind == TableKind::Table) {
+        let people = is_people(table);
+        for column in &table.columns {
+            if cancel.is_cancelled() || started.elapsed() > TOTAL_BUDGET {
+                return facts;
+            }
+            if !worth_reading(schema, table, &column.name, &column.data_type, people) {
+                continue;
+            }
+            if let Some(found) = read_column(db, schema, table, &column.name, cancel).await {
+                let date_like = looks_like_date(&column.name);
+                let keep = found.complete || (date_like && found.example.is_some());
+                if keep {
+                    let found = if date_like || found.complete {
+                        found
+                    } else {
+                        ColumnFacts::default()
+                    };
+                    facts
+                        .columns
+                        .insert((table.id.clone(), column.name.to_lowercase()), found);
+                }
+            }
+        }
+    }
+    facts
+}
+
+fn is_people(table: &Table) -> bool {
+    table
+        .columns
+        .iter()
+        .any(|c| personal(&c.name) && !NAMES.contains(&c.name.to_lowercase().as_str()))
+}
+
+fn personal(column: &str) -> bool {
+    let lower = column.to_lowercase();
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|part| PERSONAL.contains(&part))
+        || PERSONAL.iter().any(|p| p.len() > 4 && lower.contains(p))
+}
+
+fn looks_like_date(column: &str) -> bool {
+    let lower = column.to_lowercase();
+    [
+        "data",
+        "date",
+        "time",
+        "giorno",
+        "day",
+        "_at",
+        "_on",
+        "ora",
+        "timestamp",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
+fn worth_reading(
+    schema: &Schema,
+    table: &Table,
+    column: &str,
+    data_type: &str,
+    people: bool,
+) -> bool {
+    let kind = data_type.to_lowercase();
+    if [
+        "blob",
+        "bytea",
+        "binary",
+        "json",
+        "geometry",
+        "geography",
+        "xml",
+        "image",
+    ]
+    .iter()
+    .any(|k| kind.contains(k))
+    {
+        return false;
+    }
+    if personal(column) || (people && NAMES.contains(&column.to_lowercase().as_str())) {
+        return false;
+    }
+    // Keys are ids: their values say nothing and joins already explain them.
+    if table
+        .primary_key
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(column))
+    {
+        return false;
+    }
+    !schema.relations.iter().any(|r| {
+        r.from_table == table.id
+            && r.from_columns
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(column))
+    })
+}
+
+async fn read_column(
+    db: &Database,
+    schema: &Schema,
+    table: &Table,
+    column: &str,
+    cancel: &CancellationToken,
+) -> Option<ColumnFacts> {
+    let dialect = schema.dialect;
+    let col = quote(dialect, column);
+    let sql = format!(
+        "SELECT DISTINCT {col} FROM (SELECT {col} FROM {} LIMIT {SAMPLE_ROWS}) AS s WHERE {col} IS NOT NULL LIMIT {}",
+        sql_name(dialect, table),
+        MAX_VALUES + 1
+    );
+    let guarded = guard(
+        &sql,
+        &GuardContext {
+            dialect,
+            max_rows: u32::try_from(MAX_VALUES + 1).unwrap_or(u32::MAX),
+        },
+    )
+    .ok()?;
+    let result = exec::run(db, &guarded, QUERY_TIMEOUT, cancel).await.ok()?;
+    let mut values: Vec<Literal> = Vec::new();
+    for row in &result.rows {
+        let literal = match row.first()? {
+            Cell::Null => continue,
+            Cell::Bool(b) => b.to_string(),
+            Cell::Number(n) => format_number(*n),
+            Cell::Text(t) => {
+                if t.chars().count() > MAX_VALUE_LEN {
+                    // Free text: neither a code list nor a format worth showing.
+                    return None;
+                }
+                format!("'{}'", t.replace('\'', "''"))
+            }
+        };
+        values.push(literal);
+    }
+    let complete = values.len() <= MAX_VALUES && !values.is_empty();
+    let example = values.iter().find(|v| v.starts_with('\'')).cloned();
+    values.sort();
+    Some(ColumnFacts {
+        values: if complete { values } else { Vec::new() },
+        complete,
+        example,
+    })
+}
+
+fn format_number(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{n:.0}")
+    } else {
+        n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::sqlite_fixture;
+
+    const DB: &str = "
+        CREATE TABLE clienti (id INTEGER PRIMARY KEY, nome TEXT, cognome TEXT, email TEXT,
+                              tipo TEXT, id_citta INTEGER REFERENCES citta (id));
+        CREATE TABLE citta (id INTEGER PRIMARY KEY, nome TEXT);
+        CREATE TABLE ordini (id INTEGER PRIMARY KEY, stato INTEGER, data TEXT, note TEXT);
+        INSERT INTO citta VALUES (1, 'Milano'), (2, 'Monaco di Baviera'), (3, 'L''Aquila');
+        INSERT INTO clienti VALUES (1, 'Ada', 'Rossi', 'ada@example.com', 'P', 1),
+                                   (2, 'Bruno', 'Verdi', NULL, 'A', 2);
+        INSERT INTO ordini VALUES
+            (1, 1, '2025-03-01', 'consegnare al portiere del palazzo di fronte, piano terra'),
+            (2, 4, '2025-03-02', NULL), (3, 4, '2025-03-03', NULL);
+    ";
+
+    async fn gathered() -> (tempfile::TempDir, Facts) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sqlite_fixture(dir.path(), DB).await;
+        let db = Database::open_file(&path).await.unwrap();
+        let schema = crate::schema::introspect(&db).await.unwrap();
+        let facts = gather(&db, &schema, &CancellationToken::new()).await;
+        (dir, facts)
+    }
+
+    #[tokio::test]
+    async fn code_lists_are_read_and_personal_data_is_not() {
+        let (_dir, facts) = gathered().await;
+        let stato = facts.column("ordini", "stato").unwrap();
+        assert!(stato.complete);
+        assert_eq!(stato.values, ["1", "4"]);
+        assert_eq!(
+            facts.column("clienti", "tipo").unwrap().values,
+            ["'A'", "'P'"]
+        );
+        assert_eq!(
+            facts.column("citta", "nome").unwrap().values,
+            ["'L''Aquila'", "'Milano'", "'Monaco di Baviera'"]
+        );
+        // People: name, surname and email stay out; keys too.
+        for column in ["nome", "cognome", "email", "id", "id_citta"] {
+            assert!(facts.column("clienti", column).is_none(), "{column}");
+        }
+        // Free text is not a code list.
+        assert!(facts.column("ordini", "note").is_none());
+    }
+
+    #[tokio::test]
+    async fn text_dates_keep_an_example_of_their_format() {
+        let (_dir, facts) = gathered().await;
+        let data = facts.column("ordini", "data").unwrap();
+        assert!(data.example.as_deref().unwrap().starts_with("'2025-03-0"));
+    }
+
+    #[tokio::test]
+    async fn values_written_in_the_question_are_found() {
+        let (_dir, facts) = gathered().await;
+        let hits = facts.values_in("Quanti clienti abitano a Monaco di Baviera o a Milano?");
+        let values: Vec<&str> = hits.iter().map(|h| h.value.as_str()).collect();
+        assert_eq!(values, ["'Monaco di Baviera'", "'Milano'"]);
+        assert_eq!(hits[0].table_id, "citta");
+        assert_eq!(facts.values_in("ordini di aprile").len(), 0);
+        // Short codes and numbers are not matched against ordinary words.
+        assert_eq!(facts.values_in("a 4 persone").len(), 0);
+    }
+
+    #[test]
+    fn notes_replace_each_other_and_ignore_blanks() {
+        let mut facts = Facts::default();
+        facts.set_notes([
+            (
+                "ordini".into(),
+                Some("Stato".into()),
+                "4 = annullato".into(),
+            ),
+            ("ordini".into(), None, "  ".into()),
+        ]);
+        assert_eq!(facts.column_note("ordini", "stato"), Some("4 = annullato"));
+        assert_eq!(facts.table_note("ordini"), None);
+    }
+}

@@ -140,6 +140,11 @@
             @case ('running') {
               <span i18n="@@assistant.step.running">Running the query</span>
             }
+            @case ('reading_values') {
+              <span class="muted" i18n="@@assistant.step.readingValues"
+                >Reading the values of short columns, once for this database</span
+              >
+            }
           }
         </li>
       }
@@ -192,6 +197,15 @@
     @if (assistant.error(); as error) {
       <p class="error" role="alert">{{ error }}</p>
     }
+
+    <details class="notes">
+      <summary i18n="@@assistant.notes">Notes on the data ({{ assistant.notes().length }})</summary>
+      <p class="muted" i18n="@@assistant.notesHelp">
+        What the database cannot say by itself, such as what a code means. The assistant reads these
+        notes with every question.
+      </p>
+      <app-notes-editor />
+    </details>
 
     <form class="ask" (submit)="$event.preventDefault(); submit()">
       <label for="assistant-question" class="sr-only" i18n="@@assistant.question">Question</label>

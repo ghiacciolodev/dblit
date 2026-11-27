@@ -9,7 +9,7 @@ use dblit_core::assistant::{self, Answer, Settings, Step};
 use dblit_core::config::Config;
 use dblit_core::connect::Database;
 use dblit_core::exec::Cell;
-use dblit_core::llm::{Ollama, OllamaSettings};
+use dblit_core::llm::{GenerateRequest, Generated, LlmError, Ollama, OllamaSettings, Provider};
 use dblit_core::schema;
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +21,7 @@ pub async fn run(
     file: &Path,
     model: Option<&str>,
     question: &str,
+    dry_run: bool,
 ) -> anyhow::Result<bool> {
     let db = Database::open_file(file)
         .await
@@ -35,6 +36,8 @@ pub async fn run(
         model: model.clone(),
         context_tokens: llm.context_tokens.get(),
         keep_alive_minutes: llm.keep_alive_minutes,
+        use_gpu: llm.use_gpu,
+        threads: llm.threads,
     })?;
     let settings = Settings::new(
         llm.schema_budget_tokens.get(),
@@ -43,12 +46,29 @@ pub async fn run(
         Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get())),
     );
 
+    let facts = dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
+    if dry_run {
+        // Stops at the first request: what the model would read, with nothing loaded or run.
+        let answer = assistant::ask(
+            &DryRun,
+            &db,
+            &schema,
+            &facts,
+            question,
+            &settings,
+            &|_| {},
+            &CancellationToken::new(),
+        )
+        .await;
+        return Ok(matches!(answer, Err(assistant::AssistError::Cancelled)));
+    }
     eprintln!("model: {model}");
     let started = Instant::now();
     let answer = assistant::ask(
         &ollama,
         &db,
         &schema,
+        &facts,
         question,
         &settings,
         &print_step,
@@ -56,8 +76,12 @@ pub async fn run(
     )
     .await?;
     eprintln!("total: {:.1} s", started.elapsed().as_secs_f64());
+    Ok(print_answer(answer))
+}
 
-    Ok(match answer {
+/// Prints the answer; true when it is a query that ran or a question for the user.
+fn print_answer(answer: Answer) -> bool {
+    match answer {
         Answer::Query {
             sql,
             plan,
@@ -106,7 +130,38 @@ pub async fn run(
             }
             false
         }
-    })
+    }
+}
+
+/// A provider that prints the request and declines it.
+struct DryRun;
+
+impl Provider for DryRun {
+    fn model(&self) -> &'static str {
+        "dry run"
+    }
+
+    fn context_tokens(&self) -> u32 {
+        u32::MAX
+    }
+
+    // The trait method is async; printing needs no waiting.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn generate(
+        &self,
+        request: &GenerateRequest,
+        _on_progress: &(dyn Fn(u32) + Send + Sync),
+        _cancel: &CancellationToken,
+    ) -> Result<Generated, LlmError> {
+        for message in &request.messages {
+            println!("===== {:?}\n{}\n", message.role, message.content);
+        }
+        println!(
+            "about {} tokens",
+            dblit_core::llm::estimate_messages(&request.messages)
+        );
+        Err(LlmError::Cancelled)
+    }
 }
 
 fn print_step(step: Step) {
@@ -129,7 +184,7 @@ fn print_step(step: Step) {
                 eprintln!("---\n{sent}\n---");
             }
         }
-        Step::Writing { .. } => {}
+        Step::Writing { .. } | Step::ReadingValues => {}
         Step::Reply {
             sql,
             elapsed_ms,

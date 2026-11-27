@@ -39,7 +39,7 @@ pub(super) async fn introspect(pool: &SqlitePool) -> Result<Schema, IntrospectEr
 async fn read_objects(pool: &SqlitePool) -> Result<Catalog, IntrospectError> {
     // sqlite_% names are SQLite's own tables (sequences, statistics).
     let rows = sqlx::query(
-        "SELECT m.name, m.type FROM sqlite_schema m \
+        "SELECT m.name, m.type, m.sql FROM sqlite_schema m \
          WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
          ORDER BY m.name",
     )
@@ -57,6 +57,12 @@ async fn read_objects(pool: &SqlitePool) -> Result<Catalog, IntrospectError> {
         } else {
             TableKind::Table
         };
+        let definition = if kind == TableKind::View {
+            row.try_get::<Option<String>, _>(2)?
+                .map(|sql| super::view_body(&sql))
+        } else {
+            None
+        };
         catalog
             .index_of
             .insert(name.to_lowercase(), catalog.tables.len());
@@ -69,6 +75,7 @@ async fn read_objects(pool: &SqlitePool) -> Result<Catalog, IntrospectError> {
             primary_key: Vec::new(),
             indexes: Vec::new(),
             estimated_rows: None,
+            definition,
         });
     }
     Ok(catalog)
@@ -253,6 +260,11 @@ mod tests {
         let ids: Vec<_> = schema.tables.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["big_orders", "customers", "order_lines", "orders"]);
         assert_eq!(schema.table("big_orders").unwrap().kind, TableKind::View);
+        assert_eq!(
+            schema.table("big_orders").unwrap().definition.as_deref(),
+            Some("SELECT * FROM orders WHERE status = 1")
+        );
+        assert_eq!(schema.table("orders").unwrap().definition, None);
 
         let lines = schema.table("order_lines").unwrap();
         assert_eq!(lines.primary_key, ["order_id", "line_no"]);

@@ -1,4 +1,5 @@
 mod ask;
+mod eval;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,6 +30,35 @@ enum Command {
         /// Ollama model to use instead of `llm.model`.
         #[arg(long)]
         model: Option<String>,
+        /// Print the messages the model would receive and stop, without calling it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run the question set against the assistant and report how often it is right.
+    Eval {
+        /// The database file the questions are about, such as samples/shop.sqlite.
+        file: PathBuf,
+        /// The question set.
+        #[arg(long, default_value = "evals/shop.toml")]
+        dataset: PathBuf,
+        /// Ollama model to use instead of `llm.model`.
+        #[arg(long)]
+        model: Option<String>,
+        /// Run only the first N questions, for a quick estimate of the duration.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Run only these question ids (repeat the flag for more).
+        #[arg(long)]
+        only: Vec<String>,
+        /// Repair attempts instead of `llm.max_repair_attempts`.
+        #[arg(long)]
+        repairs: Option<u8>,
+        /// Send every table to the model instead of the ones chosen by name.
+        #[arg(long)]
+        whole_schema: bool,
+        /// Write every answer, timing and table choice to this JSON file.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -76,19 +106,49 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             file,
             question,
             model,
+            dry_run,
         } => {
             let loaded = config::load(&paths.config_file);
             for warning in &loaded.warnings {
                 eprintln!("warning: {warning}");
             }
             let runtime = tokio::runtime::Runtime::new()?;
-            let answered =
-                runtime.block_on(ask::run(&loaded.config, file, model.as_deref(), question))?;
+            let answered = runtime.block_on(ask::run(
+                &loaded.config,
+                file,
+                model.as_deref(),
+                question,
+                *dry_run,
+            ))?;
             Ok(if answered {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(3)
             })
+        }
+        Command::Eval {
+            file,
+            dataset,
+            model,
+            limit,
+            only,
+            repairs,
+            whole_schema,
+            out,
+        } => {
+            let loaded = config::load(&paths.config_file);
+            let options = eval::Options {
+                file: file.clone(),
+                dataset: dataset.clone(),
+                model: model.clone(),
+                limit: *limit,
+                only: only.clone(),
+                repairs: *repairs,
+                whole_schema: *whole_schema,
+                out: out.clone(),
+            };
+            tokio::runtime::Runtime::new()?.block_on(eval::run(&loaded.config, &options))?;
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

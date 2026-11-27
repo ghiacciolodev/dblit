@@ -27,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "pull_model",
     "ask_assistant",
     "cancel_assistant",
+    "list_notes",
+    "save_note",
 ];
 
 fn main() {

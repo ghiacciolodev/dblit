@@ -28,6 +28,8 @@
     "allow-assistant-status",
     "allow-pull-model",
     "allow-ask-assistant",
-    "allow-cancel-assistant"
+    "allow-cancel-assistant",
+    "allow-list-notes",
+    "allow-save-note"
   ]
 }

@@ -74,6 +74,10 @@ export const commands = {
 	 */
 	askAssistant: (question: string, onStep: Channel<Step>, options?: InvokeOptions) => __TAURI_INVOKE<Answer_Serialize>("ask_assistant", { question, onStep }, options),
 	cancelAssistant: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_assistant", undefined, options),
+	/**  The user's notes on the open database's tables and columns. */
+	listNotes: (options?: InvokeOptions) => __TAURI_INVOKE<Note_Serialize[]>("list_notes", undefined, options),
+	/**  Saves a note on a table or one of its columns; empty text removes it. Returns every note. */
+	saveNote: (note: Note_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Note_Serialize[]>("save_note", { note }, options),
 };
 
 /* Types */
@@ -420,6 +424,13 @@ export type Llm_Deserialize = {
 	max_repair_attempts?: RepairAttempts,
 	/**  How long Ollama keeps the model in memory after a question; loading it takes seconds. */
 	keep_alive_minutes?: number,
+	/**
+	 *  Off by default: on an ordinary PC a small model runs well enough on the processor, and a
+	 *  graphics card that takes part runs hot for little gain.
+	 */
+	use_gpu?: boolean,
+	/**  Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower. */
+	threads?: number,
 };
 
 /**  The local model that writes SQL. Only Ollama for now: nothing leaves the computer. */
@@ -435,6 +446,13 @@ export type Llm_Serialize = {
 	max_repair_attempts: RepairAttempts,
 	/**  How long Ollama keeps the model in memory after a question; loading it takes seconds. */
 	keep_alive_minutes: number,
+	/**
+	 *  Off by default: on an ordinary PC a small model runs well enough on the processor, and a
+	 *  graphics card that takes part runs hot for little gain.
+	 */
+	use_gpu: boolean,
+	/**  Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower. */
+	threads: number,
 };
 
 /**  A model installed in Ollama. */
@@ -479,6 +497,25 @@ export type Logging_Serialize = {
  *  exist, and new models must work without a dblit release.
  */
 export type ModelName = string;
+
+/**  A note the user wrote about a table, or about one of its columns. */
+export type Note = Note_Serialize | Note_Deserialize;
+
+/**  A note the user wrote about a table, or about one of its columns. */
+export type Note_Deserialize = {
+	table_id: string,
+	/**  `None` for a note on the whole table. */
+	column?: string | null,
+	text: string,
+};
+
+/**  A note the user wrote about a table, or about one of its columns. */
+export type Note_Serialize = {
+	table_id: string,
+	/**  `None` for a note on the whole table. */
+	column: string | null,
+	text: string,
+};
 
 export type OpenedDatabase = OpenedDatabase_Serialize | OpenedDatabase_Deserialize;
 
@@ -673,6 +710,11 @@ export type Severity = "error" | "warning";
 
 /**  Progress, streamed to the interface as it happens. */
 export type Step = 
+/**
+ *  Reading the values of short code lists, once per database: the first question waits for
+ *  it, the next ones reuse it.
+ */
+{ kind: "reading_values" } | 
 /**  Tables chosen for the question, by id. `left_out` did not fit the token budget. */
 { kind: "tables"; tables: string[]; left_out: string[] } | 
 /**  A request to the model; `sent` is the text it receives that it has not seen before. */
@@ -733,6 +775,11 @@ export type Table_Deserialize = {
 	 *  a database slow. `None` when the engine keeps no estimate.
 	 */
 	estimated_rows?: number | null,
+	/**
+	 *  For views, the query behind them, as the engine reports it. A view such as `ordini_aperti`
+	 *  often encodes a rule (open means status 1 or 2) that nothing else in the schema states.
+	 */
+	definition?: string | null,
 };
 
 export type Table_Serialize = {
@@ -752,6 +799,11 @@ export type Table_Serialize = {
 	 *  a database slow. `None` when the engine keeps no estimate.
 	 */
 	estimated_rows: number | null,
+	/**
+	 *  For views, the query behind them, as the engine reports it. A view such as `ordini_aperti`
+	 *  often encodes a rule (open means status 1 or 2) that nothing else in the schema states.
+	 */
+	definition: string | null,
 };
 
 /**  A range of the query text in UTF-16 code units, the unit JavaScript strings and the editor use. */

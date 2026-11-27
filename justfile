@@ -101,6 +101,11 @@ test: build-ui
 test-int:
     cargo test -p dblit-core --features integration --test integration -- --test-threads 1
 
+# Ask the assistant every question in evals/shop.toml (needs Ollama and the model); extra flags
+# go to `dblit-cli eval`, for example `just eval --limit 5` or `just eval --model qwen3:8b`
+eval *args:
+    cargo run -q -p dblit-cli -- eval samples/shop.sqlite {{ args }}
+
 # Regenerate ui/src/app/core/ipc/bindings.ts from the Rust commands
 bindings:
     cargo test -p dblit-app --lib -- --ignored write_bindings

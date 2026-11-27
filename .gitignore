@@ -10,6 +10,8 @@
 /samples
 /dev/postgres/init/20-shop.sql
 /dev/mysql/init/20-shop.sql
+# Evaluation runs: timings depend on the machine, so they are kept locally, not in the history.
+/evals/results
 
 # Generated per machine by `just certs`; private keys must never be shared.
 /dev/certs/

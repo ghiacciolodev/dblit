@@ -91,6 +91,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         assistant::pull_model,
         assistant::ask_assistant,
         assistant::cancel_assistant,
+        assistant::list_notes,
+        assistant::save_note,
     ])
 }
 
@@ -145,6 +147,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
         model: llm.model.as_str().to_owned(),
         context_tokens: llm.context_tokens.get(),
         keep_alive_minutes: llm.keep_alive_minutes,
+        use_gpu: llm.use_gpu,
+        threads: llm.threads,
     })?;
 
     let builder = specta_builder();

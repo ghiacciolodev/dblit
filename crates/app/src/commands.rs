@@ -400,6 +400,58 @@ pub async fn pick_certificate(app: AppHandle) -> Result<Option<String>, CommandE
     Ok(Some(path.display().to_string()))
 }
 
+/// A CSV export larger than this is not a query result the table could show.
+const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Saves an exported result where the user picks in the system dialog. The webview builds the
+/// text from the rows it shows; it never chooses the path. `Ok(false)` when the user cancels.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_csv(
+    contents: String,
+    file_name: String,
+    app: AppHandle,
+) -> Result<bool, CommandError> {
+    if contents.len() > MAX_EXPORT_BYTES {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "the export is too large",
+        ));
+    }
+    // Only the name is a suggestion; anything path-like in it is dropped.
+    let name: String = file_name
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .take(100)
+        .collect();
+    let name = if name.trim().is_empty() {
+        "result.csv".to_owned()
+    } else {
+        name
+    };
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("CSV", &["csv"])
+        .set_file_name(name)
+        .save_file(move |picked| {
+            let _ = sender.send(picked);
+        });
+    let Some(picked) = receiver.await.ok().flatten() else {
+        return Ok(false);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| CommandError::new(ErrorCode::InvalidInput, e.to_string()))?;
+    tokio::task::spawn_blocking(move || std::fs::write(&path, contents))
+        .await
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))?
+        .map_err(|e| {
+            CommandError::new(ErrorCode::Internal, format!("cannot write the file: {e}"))
+        })?;
+    Ok(true)
+}
+
 async fn stored_password(state: &AppState, id: &str) -> Result<Option<SecretString>, CommandError> {
     let secrets = Arc::clone(&state.secrets);
     let key = connection_key(id);

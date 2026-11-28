@@ -105,6 +105,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::test_connection,
         commands::open_connection,
         commands::pick_certificate,
+        commands::save_csv,
         commands::close_database,
         commands::analyze_query,
         commands::format_query,

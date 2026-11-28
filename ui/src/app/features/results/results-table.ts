@@ -1,8 +1,10 @@
 import { ScrollingModule } from '@angular/cdk/scrolling';
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 
-import { Cell, CellKind } from '../../core/ipc/types';
+import { COMMANDS } from '../../core/ipc/commands';
+import { Cell, CellKind, errorMessage } from '../../core/ipc/types';
 import { SessionStore } from '../../core/session.store';
+import { toCsv, toTsv } from './export';
 
 const ROW_HEIGHT = 26;
 const CHAR_WIDTH = 7.5;
@@ -39,6 +41,10 @@ export class ResultsTable {
   protected readonly text = cellText;
 
   protected readonly result = this.session.result;
+  private readonly commands = inject(COMMANDS);
+  /** What the last copy or export did, shown next to the buttons for a moment. */
+  protected readonly exported = signal<string | null>(null);
+  private clearTimer: ReturnType<typeof setTimeout> | undefined;
 
   protected readonly widths = computed(() => {
     const result = this.result();
@@ -60,4 +66,40 @@ export class ResultsTable {
   protected readonly numeric = computed(
     () => this.result()?.columns.map((c) => NUMERIC.has(c.kind)) ?? [],
   );
+
+  /** The rows shown, as tab-separated text: a spreadsheet splits them into cells on paste. */
+  protected async copy(): Promise<void> {
+    const result = this.result();
+    if (!result) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(toTsv(result));
+      this.show($localize`:@@results.copied:Copied.`);
+    } catch (error) {
+      this.show(errorMessage(error));
+    }
+  }
+
+  /** The rows shown, as a CSV file saved where the user picks. */
+  protected async exportCsv(): Promise<void> {
+    const result = this.result();
+    if (!result) {
+      return;
+    }
+    try {
+      const saved = await this.commands.saveCsv(toCsv(result), 'result.csv');
+      if (saved) {
+        this.show($localize`:@@results.saved:Saved.`);
+      }
+    } catch (error) {
+      this.show(errorMessage(error));
+    }
+  }
+
+  private show(message: string): void {
+    this.exported.set(message);
+    clearTimeout(this.clearTimer);
+    this.clearTimer = setTimeout(() => this.exported.set(null), 3000);
+  }
 }

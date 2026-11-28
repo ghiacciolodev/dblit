@@ -30,6 +30,21 @@
       >
     }
     <span class="muted">{{ r.elapsed_ms }} ms</span>
+    <span class="export">
+      @if (exported(); as message) {
+        <span class="muted" role="status">{{ message }}</span>
+      }
+      <button
+        type="button"
+        (click)="copy()"
+        title="Copy the rows as tab-separated text, to paste into a spreadsheet"
+        i18n-title="@@results.copyTitle"
+        i18n="@@results.copy"
+      >
+        Copy
+      </button>
+      <button type="button" (click)="exportCsv()" i18n="@@results.export">Export CSV</button>
+    </span>
   </p>
 
   <div

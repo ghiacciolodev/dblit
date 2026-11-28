@@ -40,6 +40,11 @@ export const commands = {
 	openConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("open_connection", { id }, options),
 	/**  Native picker for a certificate or key file. The webview only receives the chosen path. */
 	pickCertificate: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_certificate", undefined, options),
+	/**
+	 *  Saves an exported result where the user picks in the system dialog. The webview builds the
+	 *  text from the rows it shows; it never chooses the path. `Ok(false)` when the user cancels.
+	 */
+	saveCsv: (contents: string, fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("save_csv", { contents, fileName }, options),
 	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
 	/**
 	 *  Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is

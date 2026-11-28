@@ -2,7 +2,8 @@ import { TestBed } from '@angular/core/testing';
 
 import { COMMANDS } from '../../core/ipc/commands';
 import { SessionStore } from '../../core/session.store';
-import { fakeCommands, result } from '../../testing/fixtures';
+import { fakeCommands, result, settle } from '../../testing/fixtures';
+import { toCsv, toTsv } from './export';
 import { ResultsTable, cellText } from './results-table';
 
 describe('ResultsTable', () => {
@@ -27,6 +28,43 @@ describe('ResultsTable', () => {
     expect(headers).toEqual(['id', 'name']);
     expect(el.querySelector('.summary')?.textContent).toContain('2 rows');
     expect(el.querySelector('[role="columnheader"].num')?.textContent?.trim()).toBe('id');
+  });
+
+  it('exports the rows as CSV and copies them as tab-separated text', async () => {
+    const saved: { contents: string; name: string }[] = [];
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    TestBed.configureTestingModule({
+      imports: [ResultsTable],
+      providers: [
+        {
+          provide: COMMANDS,
+          useValue: fakeCommands({
+            saveCsv: async (contents, name) => {
+              saved.push({ contents, name });
+              return true;
+            },
+          }),
+        },
+      ],
+    });
+    const session = TestBed.inject(SessionStore);
+    const fixture = TestBed.createComponent(ResultsTable);
+    const el = fixture.nativeElement as HTMLElement;
+    session.result.set(result);
+    fixture.detectChanges();
+    const button = (text: string) =>
+      [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+
+    button('Export CSV').click();
+    await settle();
+    button('Copy').click();
+    await settle();
+    fixture.detectChanges();
+
+    expect(saved).toEqual([{ contents: toCsv(result), name: 'result.csv' }]);
+    expect(writeText).toHaveBeenCalledWith(toTsv(result));
+    expect(el.textContent).toContain('Copied.');
   });
 
   it('says when rows were cut', () => {

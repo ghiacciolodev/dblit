@@ -47,18 +47,25 @@ pub fn connection_key(id: &str) -> String {
     format!("connection:{id}")
 }
 
-/// The key the model API key is stored under.
-pub const API_KEY: &str = "llm:api_key";
-
-/// The model API key: `DBLIT_API_KEY` when set, otherwise the one saved in the store.
+/// The key a service's API key is stored under: one per service, so switching between them
+/// keeps every key.
 #[must_use]
-pub fn api_key(store: &dyn SecretStore) -> Option<SecretString> {
+pub fn api_key_entry(service: crate::config::ApiService) -> String {
+    format!("llm:api_key:{}", service.id())
+}
+
+/// The key for `service`: `DBLIT_API_KEY` when set, otherwise the one saved in the store.
+#[must_use]
+pub fn api_key(
+    store: &dyn SecretStore,
+    service: crate::config::ApiService,
+) -> Option<SecretString> {
     if let Ok(key) = std::env::var(crate::config::API_KEY_ENV)
         && !key.trim().is_empty()
     {
         return Some(SecretString::from(key.trim().to_owned()));
     }
-    store.get(API_KEY).ok().flatten()
+    store.get(&api_key_entry(service)).ok().flatten()
 }
 
 pub struct KeychainStore;

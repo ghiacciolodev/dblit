@@ -198,6 +198,29 @@ describe('AssistantPanel', () => {
     expect(el.querySelector('#assistant-question')).not.toBeNull();
   });
 
+  it('fills address and model from the service picked', async () => {
+    const saved: { service: string; url: string; model: string }[] = [];
+    const { el, fixture } = await render({
+      saveModelSettings: async (choice) => {
+        saved.push({ service: choice.api_service, url: choice.api_url, model: choice.api_model });
+        return { ...assistantReady, provider: choice.provider, api_service: choice.api_service };
+      },
+    });
+
+    (el.querySelector('input[value=api]') as HTMLInputElement).click();
+    fixture.detectChanges();
+    const select = el.querySelector('select') as HTMLSelectElement;
+    select.value = 'anthropic';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    button(el, 'Save').click();
+    await settle();
+
+    expect(saved).toEqual([
+      { service: 'anthropic', url: 'https://api.anthropic.com', model: 'claude-opus-5-5' },
+    ]);
+  });
+
   it('asks for a key when the model API has none', async () => {
     const { el } = await render({
       assistantStatus: async () => ({

@@ -117,6 +117,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         assistant::assistant_status,
         assistant::save_model_settings,
         assistant::forget_api_key,
+        assistant::api_presets,
         assistant::pull_model,
         assistant::ask_assistant,
         assistant::cancel_assistant,
@@ -173,7 +174,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
     let llm = loaded.config.llm.clone();
     // The keychain is read only when the key is needed: on some systems reading it asks the user.
     let key = (llm.provider == config::ProviderKind::Api)
-        .then(|| secrets::api_key(&KeychainStore))
+        .then(|| secrets::api_key(&KeychainStore, llm.api.service))
         .flatten();
     let model = Model::from_config(&llm, None, key)?;
 

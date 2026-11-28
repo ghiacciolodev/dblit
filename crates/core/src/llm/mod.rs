@@ -2,8 +2,11 @@
 //! protocol. The [`Provider`] trait keeps the assistant independent of both, and lets tests answer
 //! with scripted replies.
 
+pub mod anthropic;
 pub mod api;
 pub mod ollama;
+#[cfg(test)]
+mod test_server;
 
 use std::future::Future;
 use std::time::Duration;
@@ -11,6 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
+pub use anthropic::{AnthropicModel, AnthropicSettings};
 pub use api::{ApiModel, ApiSettings};
 pub(crate) use ollama::LineReader;
 pub use ollama::{LocalModel, Ollama, OllamaSettings, PullProgress};
@@ -107,7 +111,9 @@ pub trait Provider: Send + Sync {
 #[derive(Debug)]
 pub enum Model {
     Local(Ollama),
+    /// Any service with the `OpenAI` chat completions protocol.
     Api(ApiModel),
+    Anthropic(AnthropicModel),
 }
 
 impl Model {
@@ -116,6 +122,7 @@ impl Model {
         match self {
             Self::Local(model) => model.url(),
             Self::Api(model) => model.url(),
+            Self::Anthropic(model) => model.url(),
         }
     }
 
@@ -125,6 +132,63 @@ impl Model {
         match self {
             Self::Local(model) => model.is_local(),
             Self::Api(model) => model.is_local(),
+            Self::Anthropic(_) => false,
+        }
+    }
+
+    /// The model `llm` chooses, with `model` in place of the configured name when given.
+    /// `key` is the key of the service `llm.api.service` names; unused for the local model.
+    ///
+    /// # Errors
+    ///
+    /// Fails only if the HTTP client cannot be built.
+    pub fn from_config(
+        llm: &crate::config::Llm,
+        model: Option<&str>,
+        key: Option<secrecy::SecretString>,
+    ) -> Result<Self, LlmError> {
+        use crate::config::{ApiProtocol, ProviderKind};
+        let api = &llm.api;
+        let api_model = model.unwrap_or(api.model.as_str()).to_owned();
+        Ok(match (llm.provider, api.service.protocol()) {
+            (ProviderKind::Local, _) => Self::Local(Ollama::new(OllamaSettings {
+                url: llm.url.as_str().to_owned(),
+                model: model.unwrap_or(llm.model.as_str()).to_owned(),
+                context_tokens: llm.context_tokens.get(),
+                keep_alive_minutes: llm.keep_alive_minutes,
+                use_gpu: llm.use_gpu,
+                threads: llm.threads,
+            })?),
+            (ProviderKind::Api, ApiProtocol::Anthropic) => {
+                Self::Anthropic(AnthropicModel::new(AnthropicSettings {
+                    url: api.url.as_str().to_owned(),
+                    model: api_model,
+                    context_tokens: api.context_tokens.get(),
+                    key,
+                })?)
+            }
+            (ProviderKind::Api, protocol) => Self::Api(ApiModel::new(ApiSettings {
+                url: api.url.as_str().to_owned(),
+                model: api_model,
+                context_tokens: api.context_tokens.get(),
+                key,
+                key_header: protocol == ApiProtocol::OpenAiKeyHeader,
+            })?),
+        })
+    }
+
+    /// Whether values read from the database may go into the prompt. Never for a model API:
+    /// it gets the schema and the notes only. A local model follows the user's policy.
+    #[must_use]
+    pub fn may_see_values(&self, policy: crate::config::SampleRowsPolicy) -> bool {
+        use crate::config::SampleRowsPolicy;
+        match self {
+            Self::Api(_) | Self::Anthropic(_) => false,
+            Self::Local(ollama) => match policy {
+                SampleRowsPolicy::Always => true,
+                SampleRowsPolicy::Ask => ollama.is_local(),
+                SampleRowsPolicy::Never => false,
+            },
         }
     }
 }
@@ -134,6 +198,7 @@ impl Provider for Model {
         match self {
             Self::Local(model) => model.model(),
             Self::Api(model) => model.model(),
+            Self::Anthropic(model) => model.model(),
         }
     }
 
@@ -141,6 +206,7 @@ impl Provider for Model {
         match self {
             Self::Local(model) => model.context_tokens(),
             Self::Api(model) => model.context_tokens(),
+            Self::Anthropic(model) => model.context_tokens(),
         }
     }
 
@@ -153,56 +219,12 @@ impl Provider for Model {
         match self {
             Self::Local(model) => model.generate(request, on_progress, cancel).await,
             Self::Api(model) => model.generate(request, on_progress, cancel).await,
+            Self::Anthropic(model) => model.generate(request, on_progress, cancel).await,
         }
     }
 }
 
-impl Model {
-    /// The model `llm` chooses, with `model` in place of the configured name when given.
-    ///
-    /// # Errors
-    ///
-    /// Fails only if the HTTP client cannot be built.
-    pub fn from_config(
-        llm: &crate::config::Llm,
-        model: Option<&str>,
-        key: Option<secrecy::SecretString>,
-    ) -> Result<Self, LlmError> {
-        Ok(match llm.provider {
-            crate::config::ProviderKind::Local => Self::Local(Ollama::new(OllamaSettings {
-                url: llm.url.as_str().to_owned(),
-                model: model.unwrap_or(llm.model.as_str()).to_owned(),
-                context_tokens: llm.context_tokens.get(),
-                keep_alive_minutes: llm.keep_alive_minutes,
-                use_gpu: llm.use_gpu,
-                threads: llm.threads,
-            })?),
-            crate::config::ProviderKind::Api => Self::Api(ApiModel::new(ApiSettings {
-                url: llm.api.url.as_str().to_owned(),
-                model: model.unwrap_or(llm.api.model.as_str()).to_owned(),
-                context_tokens: llm.api.context_tokens.get(),
-                key,
-            })?),
-        })
-    }
-
-    /// Whether values read from the database may go into the prompt. Never for a model API:
-    /// it gets the schema and the notes only. A local model follows the user's policy.
-    #[must_use]
-    pub fn may_see_values(&self, policy: crate::config::SampleRowsPolicy) -> bool {
-        use crate::config::SampleRowsPolicy;
-        match self {
-            Self::Api(_) => false,
-            Self::Local(ollama) => match policy {
-                SampleRowsPolicy::Always => true,
-                SampleRowsPolicy::Ask => ollama.is_local(),
-                SampleRowsPolicy::Never => false,
-            },
-        }
-    }
-}
-
-/// The HTTP client both providers use. TLS goes through rustls with the ring provider, the one
+/// The HTTP client every provider uses. TLS goes through rustls with the ring provider, the one
 /// sqlx already brings, and the operating system's certificate verifier.
 pub(crate) fn http_client(connect: Duration, read: Duration) -> Result<reqwest::Client, LlmError> {
     // Installing twice is harmless: the second call only reports that one is in place.

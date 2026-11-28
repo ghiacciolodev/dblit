@@ -35,7 +35,7 @@ pub async fn run(
     let provider = Model::from_config(
         llm,
         model,
-        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore),
+        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore, llm.api.service),
     )?;
     let model = provider.model().to_owned();
     let mut settings = Settings::new(

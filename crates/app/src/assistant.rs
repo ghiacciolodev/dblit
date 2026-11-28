@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use dblit_core::assistant::prompt::ReplyFormat;
 use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
-use dblit_core::config::{self, ProviderChoice, ProviderKind};
+use dblit_core::config::{self, ApiPreset, ApiService, ProviderChoice, ProviderKind};
 use dblit_core::llm::{LlmError, LocalModel, Model, Provider, PullProgress};
 use dblit_core::secrets;
 use dblit_core::store::{Note, Outcome};
@@ -36,10 +36,13 @@ pub struct AssistantStatus {
     pub models: Vec<LocalModel>,
     pub model_installed: bool,
     /// The model API settings, shown in the panel even while the local model is in use.
+    pub api_service: ApiService,
     pub api_url: String,
     pub api_model: String,
-    /// Whether a key for the model API is saved; the key itself never leaves the backend.
+    /// Whether a key for `api_service` is saved; the key itself never leaves the backend.
     pub key_set: bool,
+    /// The services with a saved key, so switching to one shows that it has its key.
+    pub keys_saved: Vec<ApiService>,
 }
 
 impl From<LlmError> for CommandError {
@@ -95,13 +98,25 @@ pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantSta
         error: None,
         models: Vec::new(),
         model_installed: false,
+        api_service: settings.api.service,
         api_url: settings.api.url.as_str().to_owned(),
         api_model: settings.api.model.as_str().to_owned(),
-        key_set: secrets::api_key(state.secrets.as_ref()).is_some(),
+        key_set: secrets::api_key(state.secrets.as_ref(), settings.api.service).is_some(),
+        keys_saved: ApiService::ALL
+            .into_iter()
+            .filter(|&s| {
+                state
+                    .secrets
+                    .get(&secrets::api_key_entry(s))
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+            .collect(),
     };
     let ollama = match model.as_ref() {
         Model::Local(ollama) => ollama,
-        Model::Api(_) => {
+        Model::Api(_) | Model::Anthropic(_) => {
             // Nothing to install; whether the key works shows with the first question.
             status.model_installed = true;
             if !status.key_set {
@@ -143,9 +158,10 @@ pub async fn save_model_settings(
                 "invalid API key",
             ));
         }
-        state
-            .secrets
-            .set(secrets::API_KEY, &SecretString::from(key.to_owned()))?;
+        state.secrets.set(
+            &secrets::api_key_entry(choice.api_service),
+            &SecretString::from(key.to_owned()),
+        )?;
     }
     let (settings, _) = state.active_model();
     let mut current = state.config.config.clone();
@@ -154,15 +170,29 @@ pub async fn save_model_settings(
         .map_err(|e| CommandError::new(ErrorCode::InvalidInput, e.to_string()))?;
     rebuild_model(&state, saved.llm)?;
     // The key is not logged; which provider is in use is.
-    tracing::info!(provider = ?choice.provider, "model settings saved");
+    tracing::info!(provider = ?choice.provider, service = choice.api_service.id(), "model settings saved");
     assistant_status(state).await
 }
 
-/// Removes the saved model API key from the system keychain.
+/// The model APIs dblit knows, with the address and a model to start from.
 #[tauri::command]
 #[specta::specta]
-pub async fn forget_api_key(state: State<'_, AppState>) -> Result<AssistantStatus, CommandError> {
-    state.secrets.delete(secrets::API_KEY)?;
+#[must_use]
+pub fn api_presets() -> Vec<ApiPreset> {
+    ApiService::ALL
+        .into_iter()
+        .map(ApiService::preset)
+        .collect()
+}
+
+/// Removes the saved key of `service` from the system keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_api_key(
+    service: ApiService,
+    state: State<'_, AppState>,
+) -> Result<AssistantStatus, CommandError> {
+    state.secrets.delete(&secrets::api_key_entry(service))?;
     let (settings, _) = state.active_model();
     rebuild_model(&state, settings)?;
     assistant_status(state).await
@@ -170,7 +200,7 @@ pub async fn forget_api_key(state: State<'_, AppState>) -> Result<AssistantStatu
 
 fn rebuild_model(state: &AppState, settings: config::Llm) -> Result<(), CommandError> {
     let key = (settings.provider == ProviderKind::Api)
-        .then(|| secrets::api_key(state.secrets.as_ref()))
+        .then(|| secrets::api_key(state.secrets.as_ref(), settings.api.service))
         .flatten();
     let model = Model::from_config(&settings, None, key)?;
     state.set_active_model(settings, model);

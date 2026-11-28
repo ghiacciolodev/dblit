@@ -31,6 +31,8 @@ candidates = 1               # plain-SQL models: queries per question, the most 
 
 # Used when provider = "api". The key is set in the app, or in DBLIT_API_KEY; never in this file.
 [llm.api]
+service = "groq"             # groq | openai | anthropic | gemini | mistral | deepseek | openrouter
+                             # | xai | together | fireworks | cerebras | azure | custom
 url = "https://api.groq.com/openai/v1" # https://, or http:// on localhost
 model = "openai/gpt-oss-120b"
 context_tokens = 131072

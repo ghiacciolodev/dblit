@@ -122,7 +122,7 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
     let provider = Model::from_config(
         llm,
         options.model.as_deref(),
-        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore),
+        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore, llm.api.service),
     )?;
     let model = provider.model().to_owned();
     let timeout = Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get()));
@@ -172,7 +172,7 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
                 .find(|(name, _)| *name == model)
                 .map(|(_, size)| size)
         }),
-        Model::Api(_) => None,
+        Model::Api(_) | Model::Anthropic(_) => None,
     };
     let report = Report {
         model,

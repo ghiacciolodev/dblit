@@ -1,10 +1,11 @@
-//! Client for model APIs that speak the `OpenAI` chat completions protocol, such as Groq,
-//! `OpenRouter` or a local LM Studio: `POST {url}/chat/completions` with a bearer key, streamed as
-//! server-sent events.
+//! Client for model APIs that speak the `OpenAI` chat completions protocol: `OpenAI`, Groq,
+//! Gemini, Mistral, `DeepSeek`, `OpenRouter`, xAI, Together, Fireworks, Cerebras, Azure, or a
+//! local LM Studio. `POST {url}/chat/completions` with the key, streamed as server-sent events.
 //!
 //! The protocol is shared but the details are not: some servers reject `json_schema` replies,
-//! `stream_options` or `max_completion_tokens`. When a server names the parameter it refuses,
-//! the request is sent again without it rather than failing.
+//! `stream_options`, `max_completion_tokens`, `seed`, or a temperature other than their default
+//! (reasoning models). When a server names the parameter it refuses, the request is sent again
+//! without it rather than failing.
 
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REPLY: usize = 256 * 1024;
 /// Free tiers allow a few thousand tokens a minute, so a busy minute is waited out instead of
 /// failing the question. Each wait is capped, and so is the total.
-const RATE_LIMIT_WAITS: u32 = 8;
+pub(super) const RATE_LIMIT_WAITS: u32 = 8;
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Reasoning models such as gpt-oss think before they answer, and the thinking counts against
 /// the output limit. Without this room they would stop before writing the query.
@@ -35,6 +36,8 @@ pub struct ApiSettings {
     pub context_tokens: u32,
     /// `None` until the user sets one; asking then fails with [`LlmError::KeyMissing`].
     pub key: Option<SecretString>,
+    /// Send the key as `api-key: ...`, as Azure wants, instead of `Authorization: Bearer`.
+    pub key_header: bool,
 }
 
 pub struct ApiModel {
@@ -51,12 +54,45 @@ impl std::fmt::Debug for ApiModel {
     }
 }
 
-/// What the server accepted so far; each refusal turns one of these off.
+/// What the server accepted so far; each refusal turns one of these off. Independent flags, one
+/// per parameter, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy)]
 struct Dialect {
     json_schema: bool,
     usage_option: bool,
     completion_tokens_name: bool,
+    seed: bool,
+    temperature: bool,
+}
+
+impl Dialect {
+    const FULL: Self = Self {
+        json_schema: true,
+        usage_option: true,
+        completion_tokens_name: true,
+        seed: true,
+        temperature: true,
+    };
+
+    /// Turns off the parameter a refusal names; false when it names none still on.
+    fn drop_refused(&mut self, message: &str) -> bool {
+        let lower = message.to_lowercase();
+        let flags: [(&mut bool, &[&str]); 5] = [
+            (&mut self.json_schema, &["json_schema", "response_format"]),
+            (&mut self.usage_option, &["stream_options"]),
+            (&mut self.completion_tokens_name, &["max_completion_tokens"]),
+            (&mut self.seed, &["seed"]),
+            (&mut self.temperature, &["temperature"]),
+        ];
+        for (flag, names) in flags {
+            if *flag && names.iter().any(|n| lower.contains(n)) {
+                *flag = false;
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[derive(Deserialize)]
@@ -149,12 +185,16 @@ impl ApiModel {
             "model": self.settings.model,
             "messages": request.messages,
             "stream": true,
-            "temperature": request.temperature,
-            "seed": request.seed,
         });
         let Some(map) = body.as_object_mut() else {
             return body;
         };
+        if dialect.temperature {
+            map.insert("temperature".into(), Value::from(request.temperature));
+        }
+        if dialect.seed {
+            map.insert("seed".into(), Value::from(request.seed));
+        }
         let limit_name = if dialect.completion_tokens_name {
             "max_completion_tokens"
         } else {
@@ -197,21 +237,20 @@ impl ApiModel {
         request: &GenerateRequest,
         cancel: &CancellationToken,
     ) -> Result<reqwest::Response, LlmError> {
-        let mut dialect = Dialect {
-            json_schema: true,
-            usage_option: true,
-            completion_tokens_name: true,
-        };
+        let mut dialect = Dialect::FULL;
         let key = self.settings.key.as_ref().ok_or(LlmError::KeyMissing)?;
         let url = format!("{}/chat/completions", self.settings.url);
         let mut refusals = 0;
         let mut waits = 0;
         // One retry per parameter a server may refuse, plus the waits for the rate limit.
-        while refusals < 4 {
-            let response = self
-                .http
-                .post(&url)
-                .bearer_auth(key.expose_secret())
+        while refusals < 5 {
+            let post = self.http.post(&url);
+            let post = if self.settings.key_header {
+                post.header("api-key", key.expose_secret())
+            } else {
+                post.bearer_auth(key.expose_secret())
+            };
+            let response = post
                 .json(&self.body(request, dialect))
                 .send()
                 .await
@@ -220,11 +259,7 @@ impl ApiModel {
             if status.is_success() {
                 return Ok(response);
             }
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<f64>().ok());
+            let retry_after = retry_after(response.headers());
             let text = response.text().await.unwrap_or_default();
             let message = serde_json::from_str::<ErrorBody>(&text)
                 .map(|b| b.error.message)
@@ -234,36 +269,14 @@ impl ApiModel {
             match status.as_u16() {
                 429 if waits < RATE_LIMIT_WAITS => {
                     waits += 1;
-                    let wait = retry_after
-                        .or_else(|| wait_in_message(&message))
-                        .map_or(Duration::from_secs(5), |s| {
-                            // A little extra: the window often reopens just after the time given.
-                            Duration::from_secs_f64(s.max(0.0) + 0.5)
-                        })
-                        .min(MAX_WAIT);
-                    tokio::select! {
-                        biased;
-                        () = cancel.cancelled() => return Err(LlmError::Cancelled),
-                        () = tokio::time::sleep(wait) => {}
-                    }
+                    wait_out(retry_after, &message, cancel).await?;
                 }
                 401 | 403 => return Err(LlmError::KeyRefused(message)),
                 404 if message.contains("model") => {
                     return Err(LlmError::ModelMissing(self.settings.model.clone()));
                 }
                 400 | 422 => {
-                    let lower = message.to_lowercase();
-                    if dialect.json_schema
-                        && (lower.contains("json_schema") || lower.contains("response_format"))
-                    {
-                        dialect.json_schema = false;
-                    } else if dialect.usage_option && lower.contains("stream_options") {
-                        dialect.usage_option = false;
-                    } else if dialect.completion_tokens_name
-                        && lower.contains("max_completion_tokens")
-                    {
-                        dialect.completion_tokens_name = false;
-                    } else {
+                    if !dialect.drop_refused(&message) {
                         return Err(LlmError::Server(message));
                     }
                     refusals += 1;
@@ -367,6 +380,34 @@ impl Provider for ApiModel {
             output_tokens: usage.map_or(chunks, |u| u.completion_tokens),
             elapsed_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
         })
+    }
+}
+
+/// The `retry-after` header in seconds, when the server sent one.
+pub(super) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<f64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<f64>().ok())
+}
+
+/// Waits out a rate limit: the time the server gave, a little more, at most `MAX_WAIT`.
+pub(super) async fn wait_out(
+    retry_after: Option<f64>,
+    message: &str,
+    cancel: &CancellationToken,
+) -> Result<(), LlmError> {
+    let wait = retry_after
+        .or_else(|| wait_in_message(message))
+        .map_or(Duration::from_secs(5), |s| {
+            // The window often reopens just after the time given.
+            Duration::from_secs_f64(s.max(0.0) + 0.5)
+        })
+        .min(MAX_WAIT);
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(LlmError::Cancelled),
+        () = tokio::time::sleep(wait) => Ok(()),
     }
 }
 

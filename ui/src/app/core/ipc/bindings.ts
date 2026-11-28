@@ -68,8 +68,10 @@ export const commands = {
 	 *  `api_key`, when given, replaces the saved key in the system keychain.
 	 */
 	saveModelSettings: (choice: ProviderChoice, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("save_model_settings", { choice, apiKey }, options),
-	/**  Removes the saved model API key from the system keychain. */
-	forgetApiKey: (options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("forget_api_key", undefined, options),
+	/**  Removes the saved key of `service` from the system keychain. */
+	forgetApiKey: (service: ApiService, options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("forget_api_key", { service }, options),
+	/**  The model APIs dblit knows, with the address and a model to start from. */
+	apiPresets: (options?: InvokeOptions) => __TAURI_INVOKE<ApiPreset[]>("api_presets", undefined, options),
 	/**
 	 *  Downloads the configured model through Ollama. The interface asks the user first; cancelling
 	 *  the assistant also stops the download.
@@ -117,7 +119,15 @@ export type ApiLlm = ApiLlm_Serialize | ApiLlm_Deserialize;
 
 /**  A model reached over the network with an API key, such as Groq. */
 export type ApiLlm_Deserialize = {
-	/**  Base URL of the OpenAI-compatible API, the part before `/chat/completions`. */
+	/**
+	 *  Who serves the model; decides the protocol, how the key is sent and which saved key is
+	 *  used. `url` and `model` start from its preset and can be changed.
+	 */
+	service?: ApiService,
+	/**
+	 *  Base URL of the API: the part before `/chat/completions`, or before `/v1/messages` for
+	 *  Anthropic.
+	 */
 	url?: ApiUrl,
 	model?: ModelName,
 	/**  Prompt plus reply the model accepts; the remote server enforces its own limit too. */
@@ -126,12 +136,39 @@ export type ApiLlm_Deserialize = {
 
 /**  A model reached over the network with an API key, such as Groq. */
 export type ApiLlm_Serialize = {
-	/**  Base URL of the OpenAI-compatible API, the part before `/chat/completions`. */
+	/**
+	 *  Who serves the model; decides the protocol, how the key is sent and which saved key is
+	 *  used. `url` and `model` start from its preset and can be changed.
+	 */
+	service: ApiService,
+	/**
+	 *  Base URL of the API: the part before `/chat/completions`, or before `/v1/messages` for
+	 *  Anthropic.
+	 */
 	url: ApiUrl,
 	model: ModelName,
 	/**  Prompt plus reply the model accepts; the remote server enforces its own limit too. */
 	context_tokens: ContextTokens,
 };
+
+/**
+ *  Where a service lives and a model to start from. The model names age quickly: they are only
+ *  what the field is filled with, and the user can write any model the service offers.
+ */
+export type ApiPreset = {
+	service: ApiService,
+	label: string,
+	url: string,
+	model: string,
+};
+
+/**
+ *  A model API dblit knows how to reach. Most speak the `OpenAI` chat completions protocol;
+ *  Anthropic has its own, and Azure sends the key in its own header.
+ */
+export type ApiService = "groq" | "openai" | "anthropic" | "gemini" | "mistral" | "deepseek" | "openrouter" | "xai" | "together" | "fireworks" | "cerebras" | "azure" | 
+/**  Any other server with the `OpenAI` protocol: LM Studio, llama.cpp, vLLM, a gateway. */
+"custom";
 
 /**
  *  Where a model API lives. `https://` only, so the key never travels in clear; plain `http://`
@@ -166,10 +203,13 @@ export type AssistantStatus_Deserialize = {
 	models: LocalModel_Deserialize[],
 	model_installed: boolean,
 	/**  The model API settings, shown in the panel even while the local model is in use. */
+	api_service: ApiService,
 	api_url: string,
 	api_model: string,
-	/**  Whether a key for the model API is saved; the key itself never leaves the backend. */
+	/**  Whether a key for `api_service` is saved; the key itself never leaves the backend. */
 	key_set: boolean,
+	/**  The services with a saved key, so switching to one shows that it has its key. */
+	keys_saved: ApiService[],
 };
 
 export type AssistantStatus_Serialize = {
@@ -185,10 +225,13 @@ export type AssistantStatus_Serialize = {
 	models: LocalModel_Serialize[],
 	model_installed: boolean,
 	/**  The model API settings, shown in the panel even while the local model is in use. */
+	api_service: ApiService,
 	api_url: string,
 	api_model: string,
-	/**  Whether a key for the model API is saved; the key itself never leaves the backend. */
+	/**  Whether a key for `api_service` is saved; the key itself never leaves the backend. */
 	key_set: boolean,
+	/**  The services with a saved key, so switching to one shows that it has its key. */
+	keys_saved: ApiService[],
 };
 
 /**  One value. Serialised untagged: `null`, `true`, `1.5` or `"text"`. */
@@ -667,6 +710,7 @@ export type Privacy_Serialize = {
 /**  The model choice made in the interface, written into `config.toml`. */
 export type ProviderChoice = {
 	provider: ProviderKind,
+	api_service: ApiService,
 	api_url: string,
 	api_model: string,
 };

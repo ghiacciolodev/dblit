@@ -4,6 +4,7 @@ import { Channel } from '@tauri-apps/api/core';
 import { COMMANDS, Commands } from './ipc/commands';
 import {
   Answer,
+  ApiService,
   AssistantStatus,
   Note,
   ProviderChoice,
@@ -79,10 +80,10 @@ export class AssistantStore {
     }
   }
 
-  async forgetKey(): Promise<void> {
+  async forgetKey(service: ApiService): Promise<void> {
     this.error.set(null);
     try {
-      this.status.set(await this.commands.forgetApiKey());
+      this.status.set(await this.commands.forgetApiKey(service));
     } catch (error) {
       this.error.set(errorMessage(error));
     }

@@ -34,6 +34,11 @@ enum Command {
         /// `DBLIT_API_KEY`, instead of `llm.provider`.
         #[arg(long, value_enum)]
         provider: Option<ProviderArg>,
+        /// Model API service, with its address and model, instead of `llm.api.service`; implies
+        /// `--provider api`. One of groq, openai, anthropic, gemini, mistral, deepseek,
+        /// openrouter, xai, together, fireworks, cerebras, azure, custom.
+        #[arg(long, value_parser = parse_service)]
+        service: Option<config::ApiService>,
         /// Print the messages the model would receive and stop, without calling it.
         #[arg(long)]
         dry_run: bool,
@@ -55,6 +60,11 @@ enum Command {
         /// `DBLIT_API_KEY`, instead of `llm.provider`.
         #[arg(long, value_enum)]
         provider: Option<ProviderArg>,
+        /// Model API service, with its address and model, instead of `llm.api.service`; implies
+        /// `--provider api`. One of groq, openai, anthropic, gemini, mistral, deepseek,
+        /// openrouter, xai, together, fireworks, cerebras, azure, custom.
+        #[arg(long, value_parser = parse_service)]
+        service: Option<config::ApiService>,
         /// Run only the first N questions, for a quick estimate of the duration.
         #[arg(long)]
         limit: Option<usize>,
@@ -131,11 +141,12 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             question,
             model,
             provider,
+            service,
             dry_run,
             notes,
         } => {
             let mut loaded = config::load(&paths.config_file);
-            apply_provider(&mut loaded.config, *provider);
+            apply_provider(&mut loaded.config, *provider, *service);
             for warning in &loaded.warnings {
                 eprintln!("warning: {warning}");
             }
@@ -159,6 +170,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             dataset,
             model,
             provider,
+            service,
             limit,
             only,
             repairs,
@@ -170,7 +182,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             out,
         } => {
             let mut loaded = config::load(&paths.config_file);
-            apply_provider(&mut loaded.config, *provider);
+            apply_provider(&mut loaded.config, *provider, *service);
             let options = eval::Options {
                 file: file.clone(),
                 dataset: dataset.clone(),
@@ -197,11 +209,37 @@ enum ProviderArg {
     Api,
 }
 
-fn apply_provider(config: &mut config::Config, provider: Option<ProviderArg>) {
+fn apply_provider(
+    config: &mut config::Config,
+    provider: Option<ProviderArg>,
+    service: Option<config::ApiService>,
+) {
     if let Some(provider) = provider {
         config.llm.provider = match provider {
             ProviderArg::Local => config::ProviderKind::Local,
             ProviderArg::Api => config::ProviderKind::Api,
         };
     }
+    if let Some(service) = service {
+        config.llm.provider = config::ProviderKind::Api;
+        if service != config.llm.api.service {
+            // Another service starts from its own address and model, as in the panel.
+            let preset = service.preset();
+            config.llm.api.service = service;
+            if let (Ok(url), Ok(model)) = (
+                config::ApiUrl::try_from(preset.url.to_owned()),
+                config::ModelName::try_from(preset.model.to_owned()),
+            ) {
+                config.llm.api.url = url;
+                config.llm.api.model = model;
+            }
+        }
+    }
+}
+
+fn parse_service(value: &str) -> Result<config::ApiService, String> {
+    config::ApiService::ALL
+        .into_iter()
+        .find(|s| s.id() == value)
+        .ok_or_else(|| format!("unknown service {value}"))
 }

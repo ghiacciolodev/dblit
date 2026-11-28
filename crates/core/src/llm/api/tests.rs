@@ -1,64 +1,12 @@
 //! The API client against a scripted HTTP server on a random local port: no network needed.
 
-use std::sync::{Arc, Mutex};
-
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+use crate::llm::test_server::serve;
 use crate::llm::{GenerateRequest, LlmError, Message, Provider, Role};
-
-/// What the server saw: the request head, lower-cased, and the JSON body.
-type Seen = Arc<Mutex<Vec<(String, Value)>>>;
-
-/// Serves `(status, body)` replies in order, one per connection.
-async fn serve(replies: Vec<(u16, String)>) -> (String, Seen) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&seen);
-    tokio::spawn(async move {
-        for (status, body) in replies {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let (head, request) = read_request(&mut socket).await;
-            log.lock().unwrap().push((
-                head,
-                serde_json::from_slice(&request).unwrap_or(Value::Null),
-            ));
-            let head = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
-            );
-            socket.write_all(head.as_bytes()).await.unwrap();
-            socket.write_all(body.as_bytes()).await.unwrap();
-            socket.flush().await.unwrap();
-        }
-    });
-    (url, seen)
-}
-
-async fn read_request(socket: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = socket.read(&mut buf).await.unwrap();
-        data.extend_from_slice(&buf[..n]);
-        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&data[..end]).to_lowercase();
-            let length: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .map_or(0, |v| v.trim().parse().unwrap());
-            while data.len() < end + 4 + length {
-                let n = socket.read(&mut buf).await.unwrap();
-                data.extend_from_slice(&buf[..n]);
-            }
-            return (head, data[end + 4..end + 4 + length].to_vec());
-        }
-    }
-}
 
 fn client(url: &str) -> ApiModel {
     ApiModel::new(ApiSettings {
@@ -66,6 +14,7 @@ fn client(url: &str) -> ApiModel {
         model: "test-model".into(),
         context_tokens: 8192,
         key: Some(SecretString::from("secret-key")),
+        key_header: false,
     })
     .unwrap()
 }
@@ -176,6 +125,46 @@ async fn a_rate_limit_is_waited_out() {
 
     assert_eq!(generated.text, "SELECT 1");
     assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_refused_temperature_and_seed_are_dropped() {
+    let temperature = json!({"error": {"message": "Unsupported value: 'temperature' does not support 0 with this model."}});
+    let unknown_seed =
+        json!({"error": {"message": "Invalid JSON payload received. Unknown name \"seed\""}});
+    let ok = events(&[
+        json!({"choices": [{"delta": {"content": "SELECT 1"}, "finish_reason": "stop"}]}),
+    ]);
+    let (url, seen) = serve(vec![
+        (400, temperature.to_string()),
+        (400, unknown_seed.to_string()),
+        (200, ok),
+    ])
+    .await;
+
+    generate(&client(&url), &request(None)).await.unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[1].1.get("temperature").is_none());
+    assert!(seen[2].1.get("seed").is_none());
+    assert_eq!(seen[2].1["model"], "test-model");
+}
+
+#[tokio::test]
+async fn azure_gets_the_key_in_its_own_header() {
+    let ok = events(&[json!({"choices": [{"delta": {"content": "x"}, "finish_reason": "stop"}]})]);
+    let (url, seen) = serve(vec![(200, ok)]).await;
+    let model = ApiModel::new(ApiSettings {
+        key_header: true,
+        ..client(&url).settings
+    })
+    .unwrap();
+
+    generate(&model, &request(None)).await.unwrap();
+
+    let head = &seen.lock().unwrap()[0].0;
+    assert!(head.contains("api-key: secret-key"), "{head}");
+    assert!(!head.contains("authorization"), "{head}");
 }
 
 #[test]

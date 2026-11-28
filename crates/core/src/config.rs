@@ -135,7 +135,11 @@ pub enum ProviderKind {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, deny_unknown_fields)]
 pub struct ApiLlm {
-    /// Base URL of the OpenAI-compatible API, the part before `/chat/completions`.
+    /// Who serves the model; decides the protocol, how the key is sent and which saved key is
+    /// used. `url` and `model` start from its preset and can be changed.
+    pub service: ApiService,
+    /// Base URL of the API: the part before `/chat/completions`, or before `/v1/messages` for
+    /// Anthropic.
     pub url: ApiUrl,
     pub model: ModelName,
     /// Prompt plus reply the model accepts; the remote server enforces its own limit too.
@@ -144,11 +148,163 @@ pub struct ApiLlm {
 
 impl Default for ApiLlm {
     fn default() -> Self {
+        // Free for testing, and fast: a large open model answers in about a second.
+        let preset = ApiService::Groq.preset();
         Self {
-            // Free for testing, and fast: a large open model answers in about a second.
-            url: ApiUrl("https://api.groq.com/openai/v1".into()),
-            model: ModelName("openai/gpt-oss-120b".into()),
+            service: ApiService::Groq,
+            url: ApiUrl(preset.url.into()),
+            model: ModelName(preset.model.into()),
             context_tokens: ContextTokens(131_072),
+        }
+    }
+}
+
+/// A model API dblit knows how to reach. Most speak the `OpenAI` chat completions protocol;
+/// Anthropic has its own, and Azure sends the key in its own header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum ApiService {
+    #[default]
+    Groq,
+    Openai,
+    Anthropic,
+    Gemini,
+    Mistral,
+    Deepseek,
+    Openrouter,
+    Xai,
+    Together,
+    Fireworks,
+    Cerebras,
+    Azure,
+    /// Any other server with the `OpenAI` protocol: LM Studio, llama.cpp, vLLM, a gateway.
+    Custom,
+}
+
+/// How a service is spoken to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiProtocol {
+    /// `POST {url}/chat/completions`, key as `Authorization: Bearer`.
+    OpenAi,
+    /// The same protocol with the key in an `api-key` header, as Azure expects it.
+    OpenAiKeyHeader,
+    /// `POST {url}/v1/messages`, key as `x-api-key`.
+    Anthropic,
+}
+
+/// Where a service lives and a model to start from. The model names age quickly: they are only
+/// what the field is filled with, and the user can write any model the service offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ApiPreset {
+    pub service: ApiService,
+    pub label: &'static str,
+    pub url: &'static str,
+    pub model: &'static str,
+}
+
+impl ApiService {
+    pub const ALL: [Self; 13] = [
+        Self::Groq,
+        Self::Openai,
+        Self::Anthropic,
+        Self::Gemini,
+        Self::Mistral,
+        Self::Deepseek,
+        Self::Openrouter,
+        Self::Xai,
+        Self::Together,
+        Self::Fireworks,
+        Self::Cerebras,
+        Self::Azure,
+        Self::Custom,
+    ];
+
+    #[must_use]
+    pub fn protocol(self) -> ApiProtocol {
+        match self {
+            Self::Anthropic => ApiProtocol::Anthropic,
+            Self::Azure => ApiProtocol::OpenAiKeyHeader,
+            _ => ApiProtocol::OpenAi,
+        }
+    }
+
+    /// The name used in `config.toml` and in the keychain entry of this service's key.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Groq => "groq",
+            Self::Openai => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::Mistral => "mistral",
+            Self::Deepseek => "deepseek",
+            Self::Openrouter => "openrouter",
+            Self::Xai => "xai",
+            Self::Together => "together",
+            Self::Fireworks => "fireworks",
+            Self::Cerebras => "cerebras",
+            Self::Azure => "azure",
+            Self::Custom => "custom",
+        }
+    }
+
+    #[must_use]
+    pub fn preset(self) -> ApiPreset {
+        let (label, url, model) = match self {
+            Self::Groq => (
+                "Groq",
+                "https://api.groq.com/openai/v1",
+                "openai/gpt-oss-120b",
+            ),
+            Self::Openai => ("OpenAI", "https://api.openai.com/v1", "gpt-5-mini"),
+            Self::Anthropic => ("Anthropic", "https://api.anthropic.com", "claude-opus-5-5"),
+            Self::Gemini => (
+                "Google Gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "gemini-2.5-flash",
+            ),
+            Self::Mistral => (
+                "Mistral",
+                "https://api.mistral.ai/v1",
+                "mistral-large-latest",
+            ),
+            Self::Deepseek => ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+            Self::Openrouter => (
+                "OpenRouter",
+                "https://openrouter.ai/api/v1",
+                "openai/gpt-oss-120b",
+            ),
+            Self::Xai => ("xAI", "https://api.x.ai/v1", "grok-4"),
+            Self::Together => (
+                "Together AI",
+                "https://api.together.xyz/v1",
+                "openai/gpt-oss-120b",
+            ),
+            Self::Fireworks => (
+                "Fireworks AI",
+                "https://api.fireworks.ai/inference/v1",
+                "accounts/fireworks/models/gpt-oss-120b",
+            ),
+            Self::Cerebras => ("Cerebras", "https://api.cerebras.ai/v1", "gpt-oss-120b"),
+            // The resource name is the user's; the model is the name of their deployment.
+            Self::Azure => (
+                "Azure OpenAI",
+                "https://YOUR-RESOURCE.openai.azure.com/openai/v1",
+                "gpt-5-mini",
+            ),
+            Self::Custom => (
+                "Other OpenAI-compatible",
+                "http://localhost:1234/v1",
+                "local-model",
+            ),
+        };
+        ApiPreset {
+            service: self,
+            label,
+            url,
+            model,
         }
     }
 }
@@ -670,6 +826,7 @@ fn set_path(root: &mut Value, path: &[String], value: Value) {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProviderChoice {
     pub provider: ProviderKind,
+    pub api_service: ApiService,
     pub api_url: String,
     pub api_model: String,
 }
@@ -743,6 +900,7 @@ pub fn save_provider(
         .as_table_mut()
         .ok_or_else(|| unreadable("llm.api is not a table".into()))?;
     api["url"] = toml_edit::value(url.as_str());
+    api["service"] = toml_edit::value(choice.api_service.id());
     api["model"] = toml_edit::value(model.as_str());
     let write_error = |e: std::io::Error| SaveError::Write {
         path: path.clone(),
@@ -757,6 +915,7 @@ pub fn save_provider(
     config.llm.provider = choice.provider;
     config.llm.api.url = url;
     config.llm.api.model = model;
+    config.llm.api.service = choice.api_service;
     Ok(config)
 }
 
@@ -769,6 +928,27 @@ mod tests {
 
     fn load_in(jail: &Jail) -> LoadedConfig {
         load(&jail.directory().join("config.toml"))
+    }
+
+    #[test]
+    fn every_preset_is_a_valid_url_and_model() {
+        for service in ApiService::ALL {
+            let preset = service.preset();
+            assert!(
+                ApiUrl::try_from(preset.url.to_owned()).is_ok(),
+                "{service:?}"
+            );
+            assert!(
+                ModelName::try_from(preset.model.to_owned()).is_ok(),
+                "{service:?}"
+            );
+            let id = serde_json::to_value(service).unwrap();
+            assert_eq!(
+                id,
+                service.id(),
+                "the config name and the keychain name agree"
+            );
+        }
     }
 
     #[test]
@@ -790,6 +970,7 @@ mod tests {
             let path = jail.directory().join("config.toml");
             let choice = ProviderChoice {
                 provider: ProviderKind::Api,
+                api_service: ApiService::Custom,
                 api_url: "https://example.com/v1".into(),
                 api_model: "some-model".into(),
             };
@@ -801,6 +982,7 @@ mod tests {
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
             assert_eq!(loaded.config.llm.provider, ProviderKind::Api);
             assert_eq!(loaded.config.llm.api.url.as_str(), "https://example.com/v1");
+            assert_eq!(loaded.config.llm.api.service, ApiService::Custom);
             assert_eq!(loaded.config.limits.max_rows.get(), 50);
 
             let bad = ProviderChoice {

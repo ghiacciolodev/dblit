@@ -2,6 +2,8 @@
 // is always the Serialize shape, so the rest of the app uses these names.
 export type {
   Answer_Serialize as Answer,
+  ApiPreset,
+  ApiService,
   AppInfo,
   AssistantStatus_Serialize as AssistantStatus,
   Cell,

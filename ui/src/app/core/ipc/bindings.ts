@@ -73,6 +73,11 @@ export const commands = {
 	/**  The model APIs dblit knows, with the address and a model to start from. */
 	apiPresets: (options?: InvokeOptions) => __TAURI_INVOKE<ApiPreset[]>("api_presets", undefined, options),
 	/**
+	 *  Checks a model API before saving it: lists the models the service offers with the key given,
+	 *  or the one saved for that service. Listing costs no tokens. Nothing is saved.
+	 */
+	checkApi: (choice: ProviderChoice, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("check_api", { choice, apiKey }, options),
+	/**
 	 *  Downloads the configured model through Ollama. The interface asks the user first; cancelling
 	 *  the assistant also stops the download.
 	 */

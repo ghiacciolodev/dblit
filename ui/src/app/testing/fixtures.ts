@@ -242,6 +242,7 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     pickCertificate: async () => null,
     assistantStatus: async () => assistantReady,
     pullModel: async () => null,
+    checkApi: async () => ['openai/gpt-oss-120b', 'llama-3.3-70b'],
     apiPresets: async () => [
       {
         service: 'groq',

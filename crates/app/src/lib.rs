@@ -118,6 +118,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         assistant::save_model_settings,
         assistant::forget_api_key,
         assistant::api_presets,
+        assistant::check_api,
         assistant::pull_model,
         assistant::ask_assistant,
         assistant::cancel_assistant,

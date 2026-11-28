@@ -179,6 +179,49 @@ impl ApiModel {
         matches!(host, "localhost" | "127.0.0.1")
     }
 
+    /// The model ids the service offers, sorted. It costs no tokens, so it is also how the panel
+    /// checks a key before the first question.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the key is missing or refused, or the service cannot be reached.
+    pub async fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        #[derive(Deserialize)]
+        struct List {
+            #[serde(default)]
+            data: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        struct Entry {
+            id: String,
+        }
+        let key = self.settings.key.as_ref().ok_or(LlmError::KeyMissing)?;
+        let get = self.http.get(format!("{}/models", self.settings.url));
+        let get = if self.settings.key_header {
+            get.header("api-key", key.expose_secret())
+        } else {
+            get.bearer_auth(key.expose_secret())
+        };
+        let response = get.send().await.map_err(|e| self.unreachable(&e))?;
+        let response = listing_checked(response).await?;
+        let list: List = response
+            .json()
+            .await
+            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        // Gemini names its models "models/gemini-..."; the chat endpoint wants the bare name.
+        let mut ids: Vec<String> = list
+            .data
+            .into_iter()
+            .map(|e| {
+                e.id.strip_prefix("models/")
+                    .map_or(e.id.clone(), str::to_owned)
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
     fn body(&self, request: &GenerateRequest, dialect: Dialect) -> Value {
         let limit = request.max_output_tokens.saturating_add(REASONING_ROOM);
         let mut body = json!({
@@ -381,6 +424,26 @@ impl Provider for ApiModel {
             elapsed_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
         })
     }
+}
+
+/// A listing's error status as an error: a refused key says so, the rest carry the message.
+pub(super) async fn listing_checked(
+    response: reqwest::Response,
+) -> Result<reqwest::Response, LlmError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let text = response.text().await.unwrap_or_default();
+    let message = serde_json::from_str::<ErrorBody>(&text)
+        .map(|b| b.error.message)
+        .ok()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    Err(match status.as_u16() {
+        401 | 403 => LlmError::KeyRefused(message),
+        _ => LlmError::Server(message),
+    })
 }
 
 /// The `retry-after` header in seconds, when the server sent one.

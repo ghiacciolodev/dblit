@@ -174,6 +174,35 @@ pub async fn save_model_settings(
     assistant_status(state).await
 }
 
+/// Checks a model API before saving it: lists the models the service offers with the key given,
+/// or the one saved for that service. Listing costs no tokens. Nothing is saved.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_api(
+    choice: ProviderChoice,
+    api_key: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, CommandError> {
+    let invalid = |e: String| CommandError::new(ErrorCode::InvalidInput, e);
+    let (mut settings, _) = state.active_model();
+    settings.provider = ProviderKind::Api;
+    settings.api.service = choice.api_service;
+    settings.api.url = config::ApiUrl::try_from(choice.api_url).map_err(invalid)?;
+    // The model does not matter for the listing; an empty field must not block the check.
+    if let Ok(model) = config::ModelName::try_from(choice.api_model) {
+        settings.api.model = model;
+    }
+    let key = match api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) if key.len() > MAX_KEY_LEN || key.chars().any(char::is_whitespace) => {
+            return Err(invalid("invalid API key".into()));
+        }
+        Some(key) => Some(SecretString::from(key.to_owned())),
+        None => secrets::api_key(state.secrets.as_ref(), choice.api_service),
+    };
+    let model = Model::from_config(&settings, None, key)?;
+    Ok(model.list_models().await?)
+}
+
 /// The model APIs dblit knows, with the address and a model to start from.
 #[tauri::command]
 #[specta::specta]

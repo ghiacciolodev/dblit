@@ -136,6 +136,19 @@ impl Model {
         }
     }
 
+    /// The models the server offers: installed ones for Ollama, the catalog for a service.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server cannot be reached or refuses the key.
+    pub async fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        match self {
+            Self::Local(model) => Ok(model.models().await?.into_iter().map(|m| m.name).collect()),
+            Self::Api(model) => model.list_models().await,
+            Self::Anthropic(model) => model.list_models().await,
+        }
+    }
+
     /// The model `llm` chooses, with `model` in place of the configured name when given.
     /// `key` is the key of the service `llm.api.service` names; unused for the local model.
     ///

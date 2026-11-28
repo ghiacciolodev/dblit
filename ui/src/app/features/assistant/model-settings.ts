@@ -9,7 +9,7 @@ import {
 
 import { AssistantStore } from '../../core/assistant.store';
 import { COMMANDS } from '../../core/ipc/commands';
-import { ApiPreset, ApiService, ProviderKind } from '../../core/ipc/types';
+import { ApiPreset, ApiService, ProviderKind, errorMessage } from '../../core/ipc/types';
 
 /**
  * Which model writes the SQL: Ollama on this computer, or a model API reached with a key. The
@@ -70,7 +70,13 @@ import { ApiPreset, ApiService, ProviderKind } from '../../core/ipc/types';
               [value]="model()"
               (input)="modelDraft.set($any($event.target).value)"
               [placeholder]="preset()?.model ?? ''"
+              list="api-models"
             />
+            <datalist id="api-models">
+              @for (id of models(); track id) {
+                <option [value]="id"></option>
+              }
+            </datalist>
           </label>
           <label class="field">
             <span i18n="@@model.key">API key</span>
@@ -82,6 +88,14 @@ import { ApiPreset, ApiService, ProviderKind } from '../../core/ipc/types';
               [placeholder]="hasKey() ? savedPlaceholder : ''"
             />
           </label>
+          <div class="actions">
+            <button type="button" (click)="check()" [disabled]="checking()" i18n="@@model.check">
+              Check
+            </button>
+            @if (checkResult(); as result) {
+              <span class="muted" role="status" [class.bad]="!result.ok">{{ result.text }}</span>
+            }
+          </div>
           @if (service() === 'azure') {
             <p class="muted" i18n="@@model.azureHelp">
               Use your resource's address and the name of your deployment as the model.
@@ -139,6 +153,12 @@ import { ApiPreset, ApiService, ProviderKind } from '../../core/ipc/types';
       margin: 0;
       color: var(--text-muted);
     }
+    .actions .muted {
+      align-self: center;
+    }
+    .bad {
+      color: var(--warning);
+    }
     input {
       font: inherit;
     }
@@ -159,6 +179,10 @@ export class ModelSettings implements OnInit {
   protected readonly modelDraft = signal<string | null>(null);
   protected readonly key = signal('');
   protected readonly saving = signal(false);
+  protected readonly checking = signal(false);
+  /** Models the service listed on the last check, offered as suggestions in the model field. */
+  protected readonly models = signal<string[]>([]);
+  protected readonly checkResult = signal<{ ok: boolean; text: string } | null>(null);
   protected readonly saved = signal(false);
 
   protected readonly provider = computed(
@@ -190,8 +214,42 @@ export class ModelSettings implements OnInit {
     }
   }
 
+  /** Lists the service's models with the key typed, or the saved one: no tokens spent. */
+  protected async check(): Promise<void> {
+    this.checking.set(true);
+    this.checkResult.set(null);
+    const key = this.key().trim();
+    try {
+      const models = await this.commands.checkApi(this.choice(), key === '' ? null : key);
+      this.models.set(models);
+      const wanted = this.model().trim();
+      // Some services list only part of what they serve, so a missing name is a warning only.
+      const missing = wanted !== '' && models.length > 0 && !models.includes(wanted);
+      const text = missing
+        ? $localize`:@@model.checkNoModel:The key works, but ${wanted}:model: is not among the ${models.length}:count: models of this service.`
+        : $localize`:@@model.checkOk:The key works: ${models.length}:count: models available.`;
+      this.checkResult.set({ ok: !missing, text });
+    } catch (error) {
+      this.models.set([]);
+      this.checkResult.set({ ok: false, text: errorMessage(error) });
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  private choice() {
+    return {
+      provider: this.provider(),
+      api_service: this.service(),
+      api_url: this.url(),
+      api_model: this.model(),
+    };
+  }
+
   /** Another service starts from its own address and model. */
   protected pickService(service: ApiService): void {
+    this.models.set([]);
+    this.checkResult.set(null);
     this.serviceDraft.set(service);
     const preset = this.presets().find((p) => p.service === service);
     this.urlDraft.set(preset?.url ?? '');
@@ -203,15 +261,7 @@ export class ModelSettings implements OnInit {
     this.saving.set(true);
     this.saved.set(false);
     const key = this.key().trim();
-    const ok = await this.assistant.saveModel(
-      {
-        provider: this.provider(),
-        api_service: this.service(),
-        api_url: this.url(),
-        api_model: this.model(),
-      },
-      key === '' ? null : key,
-    );
+    const ok = await this.assistant.saveModel(this.choice(), key === '' ? null : key);
     this.saving.set(false);
     if (ok) {
       // The key is in the keychain now; the page keeps no copy.

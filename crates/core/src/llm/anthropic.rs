@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::api::{RATE_LIMIT_WAITS, retry_after, wait_out};
+use super::api::{RATE_LIMIT_WAITS, listing_checked, retry_after, wait_out};
 use super::{GenerateRequest, Generated, LineReader, LlmError, Provider, Role, estimate_messages};
 
 const API_VERSION: &str = "2026-10-21";
@@ -137,6 +137,42 @@ impl AnthropicModel {
     #[must_use]
     pub fn url(&self) -> &str {
         &self.settings.url
+    }
+
+    /// The model ids the service offers, sorted. It costs no tokens, so it is also how the panel
+    /// checks a key before the first question.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the key is missing or refused, or the service cannot be reached.
+    pub async fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        #[derive(Deserialize)]
+        struct List {
+            #[serde(default)]
+            data: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        struct Entry {
+            id: String,
+        }
+        let key = self.settings.key.as_ref().ok_or(LlmError::KeyMissing)?;
+        // One page holds every model the API lists.
+        let response = self
+            .http
+            .get(format!("{}/v1/models?limit=1000", self.settings.url))
+            .header("x-api-key", key.expose_secret())
+            .header("anthropic-version", API_VERSION)
+            .send()
+            .await
+            .map_err(|e| self.unreachable(&e))?;
+        let list: List = listing_checked(response)
+            .await?
+            .json()
+            .await
+            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        let mut ids: Vec<String> = list.data.into_iter().map(|e| e.id).collect();
+        ids.sort();
+        Ok(ids)
     }
 
     fn uses_fallbacks(&self) -> bool {

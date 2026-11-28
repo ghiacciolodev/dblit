@@ -167,6 +167,24 @@ async fn azure_gets_the_key_in_its_own_header() {
     assert!(!head.contains("authorization"), "{head}");
 }
 
+#[tokio::test]
+async fn lists_the_models_and_reports_a_refused_key() {
+    let list = json!({"data": [{"id": "models/gemini-2.5-flash"}, {"id": "a-model"}]});
+    let refused = json!({"error": {"message": "Invalid API Key"}});
+    let (url, seen) = serve(vec![(200, list.to_string()), (401, refused.to_string())]).await;
+    let model = client(&url);
+
+    assert_eq!(
+        model.list_models().await.unwrap(),
+        ["a-model", "gemini-2.5-flash"]
+    );
+    let error = model.list_models().await.unwrap_err();
+    assert!(matches!(error, LlmError::KeyRefused(_)), "{error}");
+    let head = &seen.lock().unwrap()[0].0;
+    assert!(head.starts_with("get /v1/models"), "{head}");
+    assert!(head.contains("authorization: bearer secret-key"), "{head}");
+}
+
 #[test]
 fn waits_are_read_from_the_message() {
     assert_eq!(

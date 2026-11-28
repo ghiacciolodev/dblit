@@ -104,6 +104,20 @@ async fn streams_the_text_with_the_current_api_version() {
 }
 
 #[tokio::test]
+async fn lists_the_models_with_its_own_headers() {
+    let list = json!({"data": [{"id": "claude-sonnet-5-5"}, {"id": "claude-opus-5-5"}], "has_more": false});
+    let (url, seen) = serve(vec![(200, list.to_string())]).await;
+
+    let ids = client(&url, "claude-opus-5-5").list_models().await.unwrap();
+
+    assert_eq!(ids, ["claude-opus-5-5", "claude-sonnet-5-5"]);
+    let head = &seen.lock().unwrap()[0].0;
+    assert!(head.starts_with("get /v1/v1/models?limit=1000"), "{head}");
+    assert!(head.contains("x-api-key: secret-key"), "{head}");
+    assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
+}
+
+#[tokio::test]
 async fn models_without_fallbacks_do_not_get_them() {
     let (url, seen) = serve(vec![(200, reply("SELECT 1", "end_turn"))]).await;
 

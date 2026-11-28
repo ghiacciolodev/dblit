@@ -221,6 +221,29 @@ describe('AssistantPanel', () => {
     ]);
   });
 
+  it('copies the query and runs it again', async () => {
+    const ran: string[] = [];
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { el, fixture } = await render({
+      runQuery: async (sql) => {
+        ran.push(sql);
+        return result;
+      },
+    });
+    await ask(el, fixture, 'Elenca i clienti');
+
+    button(el, 'Copy SQL').click();
+    await settle();
+    fixture.detectChanges();
+    expect(writeText).toHaveBeenCalledWith('SELECT id, name FROM customers');
+    expect(el.textContent).toContain('Copied.');
+
+    button(el, 'Run again').click();
+    await settle();
+    expect(ran).toEqual(['SELECT id, name FROM customers']);
+  });
+
   it('asks for a key when the model API has none', async () => {
     const { el } = await render({
       assistantStatus: async () => ({

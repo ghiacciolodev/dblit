@@ -20,6 +20,7 @@ export class AssistantPanel implements OnInit {
   protected readonly draft = signal('');
   /** The download is several gigabytes, so it needs a second click. */
   protected readonly confirmingPull = signal(false);
+  protected readonly copied = signal(false);
 
   constructor() {
     effect(() => {
@@ -49,6 +50,23 @@ export class AssistantPanel implements OnInit {
       event.preventDefault();
       this.submit();
     }
+  }
+
+  protected async copySql(sql: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(sql);
+      this.copied.set(true);
+      setTimeout(() => this.copied.set(false), 2000);
+    } catch {
+      // Without clipboard access the query is still in the editor, where it can be copied.
+      this.copied.set(false);
+    }
+  }
+
+  /** The assistant's query back in the editor, run again: the data may have changed. */
+  protected runAgain(sql: string): void {
+    this.session.replaceQuery(sql);
+    void this.session.run();
   }
 
   protected startPull(): void {

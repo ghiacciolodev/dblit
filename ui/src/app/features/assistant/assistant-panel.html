@@ -193,6 +193,22 @@
               @for (note of answer.notes; track $index) {
                 <p class="note">{{ note }}</p>
               }
+              <div class="actions">
+                <button type="button" (click)="copySql(answer.sql)" i18n="@@assistant.copySql">
+                  Copy SQL
+                </button>
+                <button
+                  type="button"
+                  (click)="runAgain(answer.sql)"
+                  [disabled]="session.running()"
+                  i18n="@@assistant.runAgain"
+                >
+                  Run again
+                </button>
+                @if (copied()) {
+                  <span class="muted" role="status" i18n="@@assistant.copied">Copied.</span>
+                }
+              </div>
             }
           }
           @case ('question') {

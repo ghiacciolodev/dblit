@@ -215,9 +215,15 @@ impl<'a> Conversation<'a> {
         on_step: &'a (dyn Fn(Step) + Send + Sync),
     ) -> Self {
         let hits = facts.values_in(question);
+        let defined = select::notes_matching(schema, facts, question);
+        // Tables holding a value the question names, or a definition it relies on, count as
+        // named by it. The definitions are not repeated under the question: tried on the
+        // evaluation, a repeated note was followed too literally (a status code where a view
+        // was meant) and cost 2 of 57.
         let holding_values: Vec<usize> = hits
             .iter()
             .filter_map(|h| schema.tables.iter().position(|t| t.id == h.table_id))
+            .chain(defined.iter().map(|d| d.table))
             .collect();
         let chosen: Vec<usize> = if settings.whole_schema {
             (0..schema.tables.len()).collect()

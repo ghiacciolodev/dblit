@@ -115,6 +115,23 @@ impl Facts {
             .map(String::as_str)
     }
 
+    /// Every note as (table id, column, text), tables first, in a stable order.
+    #[must_use]
+    pub fn notes(&self) -> Vec<(String, Option<String>, String)> {
+        let mut all: Vec<(String, Option<String>, String)> = self
+            .table_notes
+            .iter()
+            .map(|(t, text)| (t.clone(), None, text.clone()))
+            .chain(
+                self.column_notes
+                    .iter()
+                    .map(|((t, c), text)| (t.clone(), Some(c.clone()), text.clone())),
+            )
+            .collect();
+        all.sort();
+        all
+    }
+
     /// Replaces the user's notes; the column facts stay.
     pub fn set_notes(&mut self, notes: impl IntoIterator<Item = (String, Option<String>, String)>) {
         self.table_notes.clear();

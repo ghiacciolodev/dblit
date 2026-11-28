@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use super::facts::Facts;
 use crate::schema::Schema;
 
 /// Points for a word that matches a table name and for one that matches only a column.
@@ -264,6 +265,75 @@ pub fn question_columns(schema: &Schema, question: &str) -> super::context::Keep
     found
 }
 
+/// Words that describe time, calculation or quantity in general. A note that mentions "anno" or
+/// "media" is not about every question that does: matched against such words, notes pulled
+/// return dates into questions per year and line prices into plain averages, and the
+/// evaluation dropped from 50 to 43 of 57.
+#[rustfmt::skip]
+const GENERIC: &[&str] = &[
+    "anno", "anni", "mese", "mesi", "giorno", "giorni", "data", "date", "settimana", "ora",
+    "year", "years", "month", "months", "day", "days", "week",
+    "media", "medio", "medi", "medie", "average", "mean", "totale", "totali", "total", "somma",
+    "sum", "valore", "valori", "value", "values", "numero", "number", "conteggio", "count",
+    "prima", "poi", "ogni", "first", "then", "each", "every", "calcolare", "compute", "usarlo",
+    "use", "scritta", "scritto", "written",
+];
+
+/// A note whose words meet the question's: the definition the question relies on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteHit {
+    pub table: usize,
+    pub column: Option<String>,
+    pub text: String,
+}
+
+/// Notes that share a meaningful word with the question: "annullati" meets the note
+/// "4 = annullato" on `ordini.stato`, "fatturato" the note on `righe_ordine.prezzo`.
+///
+/// Only words that are not names in the schema count. Notes mention tables and columns all the
+/// time ("la somma di quantita * prezzo delle sue righe"), and those words would pull in the
+/// note's table for any question about prices; the words that say what something means are the
+/// ones that carry information.
+#[must_use]
+pub fn notes_matching(schema: &Schema, facts: &Facts, question: &str) -> Vec<NoteHit> {
+    // The question's own words: the synonym list links "prezzo" to "fatturato" and "spesa" to
+    // choose tables, which would make every question about a price meet the revenue note.
+    let words = plain_words(question);
+    let names: Vec<String> = schema
+        .tables
+        .iter()
+        .flat_map(|t| {
+            name_parts(&t.name)
+                .into_iter()
+                .chain(t.columns.iter().flat_map(|c| name_parts(&c.name)))
+        })
+        .collect();
+    let mut hits = Vec::new();
+    for (table_id, column, text) in facts.notes() {
+        let Some(table) = schema.tables.iter().position(|t| t.id == table_id) else {
+            continue;
+        };
+        // Without synonyms: "ordine" in a note would otherwise also become "order", a word no
+        // schema name excludes, and match every question about orders.
+        let meaningful: Vec<String> = plain_words(&text)
+            .into_iter()
+            .filter(|w| !names.iter().any(|n| similar(w, n)))
+            .filter(|w| !GENERIC.iter().any(|g| similar(w, g)))
+            .collect();
+        if meaningful
+            .iter()
+            .any(|m| words.iter().any(|w| similar(w, m)))
+        {
+            hits.push(NoteHit {
+                table,
+                column,
+                text,
+            });
+        }
+    }
+    hits
+}
+
 /// The tables the question is about: named by a word of it, or holding a value it names. Tables
 /// matched through columns are not: counting them made the model join tables it did not need.
 #[must_use]
@@ -428,6 +498,23 @@ impl Graph {
         }
         None
     }
+}
+
+/// Words of a text worth matching, as written: no stopwords, no short words, no translations.
+fn plain_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+    {
+        if word.chars().count() >= 3
+            && !STOPWORDS.contains(&word.as_str())
+            && !words.contains(&word)
+        {
+            words.push(word);
+        }
+    }
+    words
 }
 
 fn question_words(question: &str) -> Vec<String> {

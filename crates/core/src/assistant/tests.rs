@@ -699,3 +699,41 @@ async fn by_default_a_sql_model_gets_our_rules_and_plain_sql_examples() {
     );
     assert!(request.messages[2].content.starts_with("SELECT p.name"));
 }
+
+#[tokio::test]
+async fn notes_bring_in_the_definitions_a_question_relies_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shop.sqlite");
+    let shop = dblit_test_support::generate(dblit_test_support::SHOP_SEED);
+    dblit_test_support::write_sqlite(&shop, &path)
+        .await
+        .unwrap();
+    let db = Database::open_file(&path).await.unwrap();
+    let mut schema = schema::introspect(&db).await.unwrap();
+    schema::infer_relations(&mut schema);
+    let notes_file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop-notes.toml");
+    let mut facts = Facts::default();
+    let notes = crate::eval::load_notes(&notes_file).unwrap();
+    facts.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
+    let matched = |q: &str| -> Vec<(String, Option<String>)> {
+        select::notes_matching(&schema, &facts, q)
+            .into_iter()
+            .map(|h| (schema.tables[h.table].name.clone(), h.column))
+            .collect()
+    };
+
+    assert_eq!(
+        matched("Quanti ordini sono stati annullati?"),
+        [("ordini".to_owned(), Some("stato".to_owned()))]
+    );
+    assert_eq!(
+        matched("Fatturato per categoria"),
+        [("righe_ordine".to_owned(), Some("prezzo".to_owned()))]
+    );
+    // Words that are names in the schema, or their translations, match no note.
+    assert_eq!(matched("Quanti ordini ci sono per ogni canale?"), []);
+    // Nor do words about time or calculation that notes happen to use.
+    assert_eq!(matched("Quanti ordini ci sono per ogni anno?"), []);
+    assert_eq!(matched("Qual è il prezzo medio dei prodotti?"), []);
+}

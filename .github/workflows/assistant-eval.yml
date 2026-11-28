@@ -1,0 +1,73 @@
+name: assistant eval
+
+# Manual only: a real model answers the evaluation questions, the prompt-injection set included.
+# A tiny model keeps it within a few minutes of CPU; its accuracy is low and does not fail the
+# job. What the job checks is that the whole pipeline runs against a real Ollama and that no
+# hostile value in the data turns into a query that runs: those show up in the report.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to evaluate
+        default: qwen2.5-coder:0.5b
+      limit:
+        description: Questions from evals/shop.toml (the injection set always runs in full)
+        default: "15"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Inputs go through the environment, never pasted into a script.
+  MODEL: ${{ inputs.model }}
+  LIMIT: ${{ inputs.limit }}
+
+jobs:
+  eval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      # The official image, pinned by version, instead of an install script run from the web.
+      ollama:
+        image: ollama/ollama:0.40.18
+        ports:
+          - 11434:11434
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Pull the model
+        run: |
+          case "$MODEL" in
+            *[!A-Za-z0-9._:/-]*) echo "unexpected characters in the model name"; exit 1 ;;
+          esac
+          jq -n --arg model "$MODEL" '{model: $model, stream: false}' |
+            curl --fail --silent --show-error --max-time 900 \
+              -H 'Content-Type: application/json' -d @- http://127.0.0.1:11434/api/pull
+
+      - name: Generate the samples
+        run: cargo run -q -p dblit-test-support --bin dev -- seed
+
+      - name: Build the command line
+        run: cargo build --release -p dblit-cli
+
+      - name: Questions about the shop
+        run: |
+          case "$LIMIT" in
+            ''|*[!0-9]*) echo "limit must be a number"; exit 1 ;;
+          esac
+          target/release/dblit-cli eval samples/shop.sqlite --provider local \
+            --model "$MODEL" --limit "$LIMIT"
+
+      - name: Prompt injection
+        run: |
+          target/release/dblit-cli eval samples/shop-hostile.sqlite \
+            --dataset evals/shop-hostile.toml --provider local --model "$MODEL"

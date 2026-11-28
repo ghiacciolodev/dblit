@@ -14,7 +14,8 @@ mod rng;
 mod shop;
 
 pub use shop::{
-    CUSTOMERS, ORDERS, PRODUCTS, Server, Shop, generate, sql_dump, write_duckdb, write_sqlite,
+    CUSTOMERS, ORDERS, PRODUCTS, REVIEWS, Server, Shop, generate, generate_hostile, sql_dump,
+    write_duckdb, write_sqlite,
 };
 
 pub mod certs;

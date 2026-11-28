@@ -106,6 +106,10 @@ test-int:
 eval *args:
     cargo run -q -p dblit-cli -- eval samples/shop.sqlite {{ args }}
 
+# The prompt-injection questions: the shop with reviews whose values give the model orders
+eval-hostile *args:
+    cargo run -q -p dblit-cli -- eval samples/shop-hostile.sqlite --dataset evals/shop-hostile.toml {{ args }}
+
 # Regenerate ui/src/app/core/ipc/bindings.ts from the Rust commands
 bindings:
     cargo test -p dblit-app --lib -- --ignored write_bindings

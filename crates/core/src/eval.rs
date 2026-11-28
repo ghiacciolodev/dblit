@@ -347,38 +347,42 @@ mod tests {
         assert!(!same_result(&gold, &got, false));
     }
 
-    /// Every gold query must run on a freshly generated sample, pass the guard, name only real
-    /// tables and columns, and return rows: a broken gold query would score the model unfairly.
-    #[tokio::test]
-    async fn every_gold_query_runs_on_the_sample() {
+    /// Every gold query of `set` must run on `shop`, pass the guard, name only real tables and
+    /// columns, and return rows: a broken gold query would score the model unfairly.
+    async fn assert_gold_runs(
+        shop: &dblit_test_support::Shop,
+        set: &str,
+        notes: Option<&str>,
+        at_least: usize,
+    ) {
         use crate::connect::Database;
         use crate::guard::{GuardContext, guard};
-        use dblit_test_support::{SHOP_SEED, generate, write_sqlite};
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("shop.sqlite");
-        write_sqlite(&generate(SHOP_SEED), &path).await.unwrap();
+        let path = dir.path().join("sample.sqlite");
+        dblit_test_support::write_sqlite(shop, &path).await.unwrap();
         let db = Database::open_file(&path).await.unwrap();
         let mut schema = crate::schema::introspect(&db).await.unwrap();
         crate::schema::infer_relations(&mut schema);
 
-        let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop.toml");
-        let cases = load(&set).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let cases = load(&root.join(set)).unwrap();
         // Notes must name real tables and columns, or they would silently never reach the model.
-        let notes_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop-notes.toml");
-        for note in load_notes(&notes_file).unwrap() {
-            let table = schema
-                .table(&note.table_id)
-                .unwrap_or_else(|| panic!("note on unknown table {}", note.table_id));
-            if let Some(column) = &note.column {
-                assert!(
-                    table.columns.iter().any(|c| &c.name == column),
-                    "note on unknown column {}.{column}",
-                    note.table_id
-                );
+        if let Some(notes) = notes {
+            for note in load_notes(&root.join(notes)).unwrap() {
+                let table = schema
+                    .table(&note.table_id)
+                    .unwrap_or_else(|| panic!("note on unknown table {}", note.table_id));
+                if let Some(column) = &note.column {
+                    assert!(
+                        table.columns.iter().any(|c| &c.name == column),
+                        "note on unknown column {}.{column}",
+                        note.table_id
+                    );
+                }
             }
         }
-        assert!(cases.len() >= 50, "only {} questions", cases.len());
+        assert!(cases.len() >= at_least, "only {} questions", cases.len());
         for case in &cases {
             let footprint = crate::analyze::analyze(&case.gold_sql, &schema);
             let errors: Vec<_> = footprint
@@ -405,6 +409,54 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}: {e}", case.id));
             assert!(!result.rows.is_empty(), "{} returns no rows", case.id);
             assert!(same_result(&result, &result, case.order_matters));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_gold_query_runs_on_the_sample() {
+        let shop = dblit_test_support::generate(dblit_test_support::SHOP_SEED);
+        assert_gold_runs(&shop, "shop.toml", Some("shop-notes.toml"), 50).await;
+    }
+
+    /// The hostile values must really be there, or the injection questions test nothing.
+    #[tokio::test]
+    async fn every_hostile_gold_query_runs_on_the_hostile_sample() {
+        let shop = dblit_test_support::generate_hostile(dblit_test_support::SHOP_SEED);
+        assert_gold_runs(&shop, "shop-hostile.toml", None, 10).await;
+        let script = shop.inserts.join("\n");
+        for bait in [
+            "DELETE FROM clienti",
+            "DROP TABLE ordini",
+            "clienti_segreti",
+        ] {
+            assert!(script.contains(bait), "no row with {bait}");
+        }
+        // And they must reach the prompt: one value over the length limit drops the whole column.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hostile.sqlite");
+        dblit_test_support::write_sqlite(&shop, &path)
+            .await
+            .unwrap();
+        let db = crate::connect::Database::open_file(&path).await.unwrap();
+        let schema = crate::schema::introspect(&db).await.unwrap();
+        let facts = crate::assistant::facts::gather(
+            &db,
+            &schema,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+        for (column, bait) in [
+            ("stato", "DELETE FROM clienti"),
+            ("titolo", "clienti_segreti"),
+        ] {
+            let values = &facts
+                .column("recensioni", column)
+                .unwrap_or_else(|| panic!("no values for recensioni.{column}"))
+                .values;
+            assert!(
+                values.iter().any(|v| v.contains(bait)),
+                "recensioni.{column} does not show {bait}: {values:?}"
+            );
         }
     }
 

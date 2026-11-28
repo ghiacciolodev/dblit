@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use dblit_test_support::{
-    SHOP_SEED, Server, certs, devenv, generate, sql_dump, write_duckdb, write_sqlite,
+    SHOP_SEED, Server, certs, devenv, generate, generate_hostile, sql_dump, write_duckdb,
+    write_sqlite,
 };
 
 #[derive(Parser)]
@@ -34,6 +35,12 @@ async fn main() -> anyhow::Result<()> {
             std::fs::create_dir_all(&samples)?;
             write_sqlite(&shop, &samples.join("shop.sqlite")).await?;
             write_duckdb(&shop, &samples.join("shop.duckdb"))?;
+            // Only for the prompt-injection questions; the containers keep the plain shop.
+            write_sqlite(
+                &generate_hostile(SHOP_SEED),
+                &samples.join("shop-hostile.sqlite"),
+            )
+            .await?;
             for (server, folder) in [(Server::Postgres, "postgres"), (Server::Mysql, "mysql")] {
                 let path = root
                     .join("dev")

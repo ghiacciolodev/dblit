@@ -39,6 +39,10 @@ on the processor only (`llm.use_gpu = false`); `llm.threads` lowers the load fur
   `--repairs 0` and `--whole-schema` to measure what the repairs and the table selection add,
   `--out evals/results/<name>.json` to keep every answer. Results stay out of git: timings depend
   on the machine.
+- The evaluation reads `evals/shop-notes.toml`, the notes a user would write in the app about
+  codes, prices and what a row means: without them it would test whether the model can guess
+  definitions. `--no-notes` measures what they add; `ask --notes <file>` uses them for one
+  question.
 
 ## Development databases
 

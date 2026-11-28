@@ -23,6 +23,7 @@ pub async fn run(
     model: Option<&str>,
     question: &str,
     dry_run: bool,
+    notes: Option<&Path>,
 ) -> anyhow::Result<bool> {
     let db = Database::open_file(file)
         .await
@@ -51,7 +52,12 @@ pub async fn run(
         settings.candidates = llm.candidates.clamp(1, 7);
     }
 
-    let facts = dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
+    let mut facts =
+        dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
+    if let Some(path) = notes {
+        let notes = dblit_core::eval::load_notes(path)?;
+        facts.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
+    }
     if dry_run {
         // Stops at the first request: what the model would read, with nothing loaded or run.
         let answer = assistant::ask(

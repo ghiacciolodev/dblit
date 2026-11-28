@@ -245,6 +245,25 @@ fn join_clause(schema: &Schema, step: &Step) -> String {
     format!(" JOIN {to_name} ON {}", pairs.join(" AND "))
 }
 
+/// The (table id, lower-case column) pairs whose names match a word of the question, synonyms
+/// included: "fatturato" names `righe_ordine.prezzo` and `righe_ordine.quantita`.
+#[must_use]
+pub fn question_columns(schema: &Schema, question: &str) -> super::context::Keep {
+    let words = question_words(question);
+    let mut found = super::context::Keep::new();
+    for table in &schema.tables {
+        for column in &table.columns {
+            if name_parts(&column.name)
+                .iter()
+                .any(|part| words.iter().any(|w| similar(w, part)))
+            {
+                found.insert((table.id.clone(), column.name.to_lowercase()));
+            }
+        }
+    }
+    found
+}
+
 /// The tables the question is about: named by a word of it, or holding a value it names. Tables
 /// matched through columns are not: counting them made the model join tables it did not need.
 #[must_use]

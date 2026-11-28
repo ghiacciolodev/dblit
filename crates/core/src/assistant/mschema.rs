@@ -226,6 +226,7 @@ mod tests {
             ColumnFacts {
                 values: vec!["1".into(), "4".into()],
                 complete: true,
+                exhaustive: true,
                 example: None,
             },
         );

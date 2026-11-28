@@ -1,0 +1,57 @@
+# Notes on the `shop` sample, as a user would write them in the app's "Notes on the data" panel.
+#
+# The evaluation loads them so it measures the assistant in the conditions it is used in: what a
+# code means or which price counts as revenue is documented knowledge, not something a model can
+# read from the data. They define terms; they never answer a specific question of the set.
+
+[[note]]
+table = "ordini"
+text = "Un ordine di un cliente. Il valore di un ordine e' la somma di quantita * prezzo delle sue righe in righe_ordine."
+
+[[note]]
+table = "ordini"
+column = "stato"
+text = "1 = nuovo, 2 = pagato, 3 = spedito, 4 = annullato"
+
+[[note]]
+table = "ordini"
+column = "data"
+text = "data in cui l'ordine e' stato fatto"
+
+[[note]]
+table = "righe_ordine"
+text = "Una riga = un prodotto dentro un ordine; chiave (ordine_id, riga). Per valori medi per ordine calcolare prima il totale di ogni ordine, poi la media."
+
+[[note]]
+table = "righe_ordine"
+column = "prezzo"
+text = "prezzo unitario pagato in quella vendita, sconti compresi: usarlo per fatturato e spesa"
+
+[[note]]
+table = "prodotti"
+column = "prezzo"
+text = "prezzo di listino attuale, non il prezzo a cui e' stato venduto"
+
+[[note]]
+table = "prodotti"
+column = "attivo"
+text = "1 = ancora in vendita, 0 = non piu' in vendita"
+
+[[note]]
+table = "clienti"
+column = "tipo"
+text = "P = privato, A = azienda"
+
+[[note]]
+table = "categorie"
+column = "id_padre"
+text = "categoria madre; NULL per le categorie principali"
+
+[[note]]
+table = "resi"
+text = "Un reso riguarda una riga d'ordine: si collega con (ordine_id, riga)."
+
+[[note]]
+table = "resi"
+column = "data_reso"
+text = "data del reso, scritta giorno/mese/anno"

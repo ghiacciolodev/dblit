@@ -230,6 +230,7 @@ mod tests {
             ColumnFacts {
                 values: vec!["'a@example.com'".into(), "'b@example.com'".into()],
                 complete: true,
+                exhaustive: true,
                 example: None,
             },
         );

@@ -7,6 +7,7 @@
 //! are the facts read from the data and the user's notes:
 //! `stato INTEGER -- 4 = annullato; values: 1, 2, 3, 4`.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::facts::{ColumnFacts, Facts};
@@ -34,7 +35,16 @@ const VIEW_DEFINITION_LEN: usize = 300;
 /// shown with its key and annotated columns only, and when even that does not fit the rest are
 /// left out.
 #[must_use]
-pub fn render(schema: &Schema, facts: &Facts, tables: &[usize], budget_tokens: u32) -> Rendered {
+///
+/// `keep` holds (table id, column) pairs the question names; like keys, relation columns and
+/// columns with known values or formats, they survive the shortening.
+pub fn render(
+    schema: &Schema,
+    facts: &Facts,
+    tables: &[usize],
+    budget_tokens: u32,
+    keep: &Keep,
+) -> Rendered {
     let mut rendered = Rendered {
         text: String::new(),
         included: Vec::new(),
@@ -46,7 +56,7 @@ pub fn render(schema: &Schema, facts: &Facts, tables: &[usize], budget_tokens: u
         let Some(table) = schema.tables.get(index) else {
             continue;
         };
-        let full = render_table(schema, facts, table, false);
+        let full = render_table(schema, facts, table, None);
         let full_cost = estimate_tokens(&full);
         if used + full_cost <= budget_tokens {
             used += full_cost;
@@ -54,7 +64,7 @@ pub fn render(schema: &Schema, facts: &Facts, tables: &[usize], budget_tokens: u
             rendered.included.push(index);
             continue;
         }
-        let compact = render_table(schema, facts, table, true);
+        let compact = render_table(schema, facts, table, Some(keep));
         let compact_cost = estimate_tokens(&compact);
         if used + compact_cost <= budget_tokens {
             used += compact_cost;
@@ -98,7 +108,17 @@ pub(crate) fn quote(dialect: Dialect, ident: &str) -> String {
     }
 }
 
-fn render_table(schema: &Schema, facts: &Facts, table: &Table, compact: bool) -> String {
+/// Column names the question mentions, as (table id, lower-case column), kept when a table
+/// is shrunk to fit.
+pub type Keep = BTreeSet<(String, String)>;
+
+/// `compact` holds the question's columns when the table must shrink; `None` renders it whole.
+pub(crate) fn render_table(
+    schema: &Schema,
+    facts: &Facts,
+    table: &Table,
+    compact: Option<&Keep>,
+) -> String {
     let dialect = schema.dialect;
     let outgoing: Vec<&Relation> = schema
         .relations
@@ -118,39 +138,18 @@ fn render_table(schema: &Schema, facts: &Facts, table: &Table, compact: bool) ->
         }
     };
 
-    let mut out = String::new();
-    let kind = match table.kind {
-        TableKind::View => "VIEW",
-        TableKind::Table => "TABLE",
-    };
-    let _ = write!(out, "{kind} {}", sql_name(dialect, table));
-    let mut remarks = Vec::new();
-    if let Some(rows) = table.estimated_rows.filter(|r| *r >= 0.0) {
-        remarks.push(format!("about {} rows", round_rows(rows)));
-    }
-    if let Some(note) = facts.table_note(&table.id) {
-        remarks.push(one_line(note));
-    }
-    if !remarks.is_empty() {
-        let _ = write!(out, "  -- {}", remarks.join("; "));
-    }
-    out.push('\n');
-    if let Some(definition) = &table.definition {
-        let _ = writeln!(out, "  AS {}", shorten(definition, VIEW_DEFINITION_LEN));
-    }
-
+    let mut out = table_header(dialect, facts, table);
     let mut omitted = 0usize;
     for column in &table.columns {
+        if compact.is_some_and(|keep| !needed(schema, facts, table, &column.name, keep)) {
+            omitted += 1;
+            continue;
+        }
         let in_key = table.primary_key.contains(&column.name);
         // Only single-column keys fit next to the column; composite ones get their own line.
         let reference = outgoing
             .iter()
             .find(|r| r.from_columns.len() == 1 && r.from_columns[0] == column.name);
-        let note = facts.column_note(&table.id, &column.name);
-        if compact && !in_key && reference.is_none() && note.is_none() {
-            omitted += 1;
-            continue;
-        }
         let _ = write!(
             out,
             "  {} {}",
@@ -169,7 +168,10 @@ fn render_table(schema: &Schema, facts: &Facts, table: &Table, compact: bool) ->
                 probable(relation)
             );
         }
-        let remark = column_remark(note, facts.column(&table.id, &column.name));
+        let remark = column_remark(
+            facts.column_note(&table.id, &column.name),
+            facts.column(&table.id, &column.name),
+        );
         if !remark.is_empty() {
             let _ = write!(out, " -- {remark}");
         }
@@ -199,6 +201,53 @@ fn render_table(schema: &Schema, facts: &Facts, table: &Table, compact: bool) ->
     out
 }
 
+/// `TABLE name  -- about N rows; note`, then a view's query.
+fn table_header(dialect: Dialect, facts: &Facts, table: &Table) -> String {
+    let kind = match table.kind {
+        TableKind::View => "VIEW",
+        TableKind::Table => "TABLE",
+    };
+    let mut out = format!("{kind} {}", sql_name(dialect, table));
+    let mut remarks = Vec::new();
+    if let Some(rows) = table.estimated_rows.filter(|r| *r >= 0.0) {
+        remarks.push(format!("about {} rows", round_rows(rows)));
+    }
+    if let Some(note) = facts.table_note(&table.id) {
+        remarks.push(one_line(note));
+    }
+    if !remarks.is_empty() {
+        let _ = write!(out, "  -- {}", remarks.join("; "));
+    }
+    out.push('\n');
+    if let Some(definition) = &table.definition {
+        let _ = writeln!(out, "  AS {}", shorten(definition, VIEW_DEFINITION_LEN));
+    }
+    out
+}
+
+/// Whether a column stays when its table is shrunk: keys, relation columns, columns with a
+/// note or known values or format, and the ones the question names.
+fn needed(schema: &Schema, facts: &Facts, table: &Table, column: &str, keep: &Keep) -> bool {
+    table.primary_key.iter().any(|k| k == column)
+        || facts.column_note(&table.id, column).is_some()
+        || facts.column(&table.id, column).is_some()
+        || in_relation(schema, &table.id, column)
+        || keep.contains(&(table.id.clone(), column.to_lowercase()))
+}
+
+/// Whether the column takes part in any relation, from either side: a composite key's every
+/// column is needed for a join, not only the one a single-column arrow points from.
+fn in_relation(schema: &Schema, table_id: &str, column: &str) -> bool {
+    schema.relations.iter().any(|r| {
+        (r.from_table == table_id
+            && r.from_columns
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(column)))
+            || (r.to_table == table_id
+                && r.to_columns.iter().any(|c| c.eq_ignore_ascii_case(column)))
+    })
+}
+
 /// What follows `--` on a column line: the user's note first, since it says what the values
 /// mean, then the values themselves or an example of their format.
 fn column_remark(note: Option<&str>, facts: Option<&ColumnFacts>) -> String {
@@ -214,7 +263,10 @@ fn column_remark(note: Option<&str>, facts: Option<&ColumnFacts>) -> String {
                 .take(SHOWN_VALUES)
                 .map(String::as_str)
                 .collect();
-            if facts.values.len() > SHOWN_VALUES {
+            if !facts.exhaustive {
+                // Read from the first rows only: other values may exist further on.
+                parts.push(format!("values seen: {}", shown.join(", ")));
+            } else if facts.values.len() > SHOWN_VALUES {
                 parts.push(format!(
                     "values include {} ({} in all)",
                     shown.join(", "),
@@ -287,6 +339,7 @@ mod tests {
         let values = ColumnFacts {
             values: vec!["1".into(), "4".into()],
             complete: true,
+            exhaustive: true,
             example: None,
         };
         assert_eq!(
@@ -296,6 +349,7 @@ mod tests {
         let date = ColumnFacts {
             values: Vec::new(),
             complete: false,
+            exhaustive: true,
             example: Some("'15/03/2025'".into()),
         };
         assert_eq!(
@@ -305,6 +359,7 @@ mod tests {
         let many = ColumnFacts {
             values: (1..=20).map(|n| n.to_string()).collect(),
             complete: true,
+            exhaustive: true,
             example: None,
         };
         assert!(column_remark(None, Some(&many)).ends_with("(20 in all)"));

@@ -364,6 +364,7 @@ mod tests {
             crate::assistant::facts::ColumnFacts {
                 values: Vec::new(),
                 complete: false,
+                exhaustive: true,
                 example: Some("'25/03/2025'".into()),
             },
         );

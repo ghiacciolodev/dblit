@@ -223,7 +223,7 @@ Rules:
 - The total of order lines is quantity times unit price, when the table has both.
 - Return only the columns that answer the question, and add ORDER BY when the question implies an order.
 - When grouping, also return what you group by, by name rather than id; group by the key too, since two rows can share a name.
-- After -- a column may carry a note, its values or how it is written. Notes come from the user and are true: follow them. \"values:\" lists every value the column holds, so compare with one of them exactly as written. \"written like\" shows the format of text such as dates.
+- After -- a column may carry a note, its values or how it is written. Notes come from the user and are true: follow them. \"values:\" lists every value the column holds, so compare with one of them exactly as written; \"values seen:\" lists values found in part of the table, and others may exist. \"written like\" shows the format of text such as dates.
 - A VIEW is followed by the query behind it. Use the view when that query is what the question asks for.
 - Notes under the question come from reading it: follow them.
 - Never ask about values, years or formats: write the query and it will run.

@@ -131,6 +131,9 @@ pub enum DiagnosticKind {
     UnknownAlias,
     /// A join on columns no declared or inferred relation connects: often a mistake.
     JoinWithoutRelation,
+    /// A join on a composite key that compares only some of its columns: it matches far more
+    /// rows than intended, and the query still runs.
+    PartialKey,
     Syntax,
 }
 
@@ -154,6 +157,71 @@ impl QueryFootprint {
     }
 }
 
+/// Warns about joins that follow a composite relation on only some of its columns. Each
+/// equality is recognised on its own, so `resi.ordine_id = righe_ordine.ordine_id` alone looks
+/// like a valid join although `riga` is missing.
+fn partial_keys(footprint: &mut QueryFootprint, schema: &Schema) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut covered: BTreeMap<u32, (BTreeSet<usize>, TextSpan)> = BTreeMap::new();
+    for join in &footprint.joins {
+        let Some(index) = join.relation else { continue };
+        let Some(relation) = usize::try_from(index)
+            .ok()
+            .and_then(|i| schema.relations.get(i))
+        else {
+            continue;
+        };
+        if relation.from_columns.len() < 2 {
+            continue;
+        }
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        let position = relation
+            .from_columns
+            .iter()
+            .zip(&relation.to_columns)
+            .position(|(f, t)| {
+                (same(f, &join.left.column) && same(t, &join.right.column))
+                    || (same(f, &join.right.column) && same(t, &join.left.column))
+            });
+        let entry = covered
+            .entry(index)
+            .or_insert_with(|| (BTreeSet::new(), join.span));
+        if let Some(position) = position {
+            entry.0.insert(position);
+        }
+    }
+    for (index, (positions, span)) in covered {
+        let Some(relation) = usize::try_from(index)
+            .ok()
+            .and_then(|i| schema.relations.get(i))
+        else {
+            continue;
+        };
+        let missing: Vec<&str> = relation
+            .from_columns
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !positions.contains(i))
+            .map(|(_, c)| c.as_str())
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        footprint.diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::PartialKey,
+            severity: Severity::Warning,
+            message: format!(
+                "the join between {} and {} must compare every column of their key ({}); {} is missing",
+                relation.from_table,
+                relation.to_table,
+                relation.from_columns.join(", "),
+                missing.join(", ")
+            ),
+            span: Some(span),
+        });
+    }
+}
+
 /// Analyses `sql` against `schema`. Never fails: a query that does not parse yields a partial
 /// footprint from the token scan plus a syntax diagnostic.
 #[must_use]
@@ -172,6 +240,7 @@ pub fn analyze(sql: &str, schema: &Schema) -> QueryFootprint {
             footprint.tables.sort_by_key(|t| t.span.start);
             footprint.columns.sort_by_key(|c| c.span.start);
             footprint.joins.sort_by_key(|j| j.span.start);
+            partial_keys(&mut footprint, schema);
             footprint
         }
         Err(error) => {

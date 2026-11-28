@@ -82,6 +82,49 @@ fn parse(text: &str) -> Result<Vec<Case>, String> {
     Ok(file.question)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotesFile {
+    #[serde(default)]
+    note: Vec<NoteEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoteEntry {
+    table: String,
+    #[serde(default)]
+    column: Option<String>,
+    text: String,
+}
+
+/// Reads notes on tables and columns from a TOML file with one `[[note]]` table each, the same
+/// notes a user writes in the app, so the evaluation runs with the knowledge the app would have.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or does not parse.
+pub fn load_notes(path: &Path) -> Result<Vec<crate::store::Note>, DatasetError> {
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|source| DatasetError::Read {
+        path: shown.clone(),
+        source,
+    })?;
+    let file: NotesFile = toml::from_str(&text).map_err(|e| DatasetError::Invalid {
+        path: shown,
+        message: e.to_string(),
+    })?;
+    Ok(file
+        .note
+        .into_iter()
+        .map(|n| crate::store::Note {
+            table_id: n.table,
+            column: n.column,
+            text: n.text,
+        })
+        .collect())
+}
+
 /// A value as compared: numbers rounded to two decimals, whether they arrived as numbers or as
 /// decimal text, so `12.5`, `12.50` and `"12.50"` are the same answer.
 fn key(cell: &Cell) -> String {
@@ -321,6 +364,20 @@ mod tests {
 
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop.toml");
         let cases = load(&set).unwrap();
+        // Notes must name real tables and columns, or they would silently never reach the model.
+        let notes_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop-notes.toml");
+        for note in load_notes(&notes_file).unwrap() {
+            let table = schema
+                .table(&note.table_id)
+                .unwrap_or_else(|| panic!("note on unknown table {}", note.table_id));
+            if let Some(column) = &note.column {
+                assert!(
+                    table.columns.iter().any(|c| &c.name == column),
+                    "note on unknown column {}.{column}",
+                    note.table_id
+                );
+            }
+        }
         assert!(cases.len() >= 50, "only {} questions", cases.len());
         for case in &cases {
             let footprint = crate::analyze::analyze(&case.gold_sql, &schema);

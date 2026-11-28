@@ -70,9 +70,13 @@ pub type Literal = String;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ColumnFacts {
-    /// Every distinct value when `complete`, otherwise empty.
+    /// The distinct values found when `complete`, otherwise empty.
     pub values: Vec<Literal>,
+    /// The sample held few enough distinct values to list them all.
     pub complete: bool,
+    /// The sample was the whole table, so `values` are all the column holds. Otherwise they are
+    /// the ones seen in the first rows, and others may exist further on.
+    pub exhaustive: bool,
     /// For text dates and times, one value showing how they are written.
     pub example: Option<Literal>,
 }
@@ -239,6 +243,8 @@ pub async fn gather(db: &Database, schema: &Schema, cancel: &CancellationToken) 
     let mut facts = Facts::default();
     for table in schema.tables.iter().filter(|t| t.kind == TableKind::Table) {
         let people = is_people(table);
+        // Asked lazily: a table with no column worth reading costs no query.
+        let mut whole_table: Option<bool> = None;
         for column in &table.columns {
             if cancel.is_cancelled() || started.elapsed() > TOTAL_BUDGET {
                 return facts;
@@ -246,20 +252,20 @@ pub async fn gather(db: &Database, schema: &Schema, cancel: &CancellationToken) 
             if !worth_reading(schema, table, &column.name, &column.data_type, people) {
                 continue;
             }
-            if let Some(found) = read_column(db, schema, table, &column.name, cancel).await {
-                let date_like = looks_like_date(&column.name);
-                let keep = found.complete || (date_like && found.example.is_some());
-                if keep {
-                    let found = if date_like || found.complete {
-                        found
-                    } else {
-                        ColumnFacts::default()
-                    };
-                    facts
-                        .columns
-                        .insert((table.id.clone(), column.name.to_lowercase()), found);
-                }
+            let Some(mut found) = read_column(db, schema, table, &column.name, cancel).await else {
+                continue;
+            };
+            let date_like = looks_like_date(&column.name);
+            if !(found.complete || date_like && found.example.is_some()) {
+                continue;
             }
+            if whole_table.is_none() {
+                whole_table = Some(sample_is_whole(db, schema, table, cancel).await);
+            }
+            found.exhaustive = found.complete && whole_table == Some(true);
+            facts
+                .columns
+                .insert((table.id.clone(), column.name.to_lowercase()), found);
         }
     }
     facts
@@ -339,6 +345,38 @@ fn worth_reading(
     })
 }
 
+/// Whether the table has no more rows than one sample reads, so a sample is all of it.
+async fn sample_is_whole(
+    db: &Database,
+    schema: &Schema,
+    table: &Table,
+    cancel: &CancellationToken,
+) -> bool {
+    let sql = format!(
+        "SELECT COUNT(*) FROM (SELECT 1 AS one FROM {} LIMIT {}) AS s",
+        sql_name(schema.dialect, table),
+        SAMPLE_ROWS + 1
+    );
+    let Ok(guarded) = guard(
+        &sql,
+        &GuardContext {
+            dialect: schema.dialect,
+            max_rows: 1,
+        },
+    ) else {
+        return false;
+    };
+    let Ok(result) = exec::run(db, &guarded, QUERY_TIMEOUT, cancel).await else {
+        return false;
+    };
+    let rows = match result.rows.first().and_then(|r| r.first()) {
+        Some(Cell::Number(n)) => *n,
+        Some(Cell::Text(t)) => t.parse().unwrap_or(f64::MAX),
+        _ => f64::MAX,
+    };
+    rows <= f64::from(SAMPLE_ROWS)
+}
+
 async fn read_column(
     db: &Database,
     schema: &Schema,
@@ -384,6 +422,8 @@ async fn read_column(
     Some(ColumnFacts {
         values: if complete { values } else { Vec::new() },
         complete,
+        // Set by the caller, which knows whether the sample covered the table.
+        exhaustive: false,
         example,
     })
 }
@@ -443,6 +483,27 @@ mod tests {
         }
         // Free text is not a code list.
         assert!(facts.column("ordini", "note").is_none());
+    }
+
+    #[tokio::test]
+    async fn values_from_part_of_a_large_table_are_not_called_all_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        // One more row than a sample reads; the code 9 appears only in the last one.
+        let path = sqlite_fixture(
+            dir.path(),
+            "CREATE TABLE big (id INTEGER PRIMARY KEY, kind INTEGER);
+             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 10001)
+             INSERT INTO big SELECT x, CASE WHEN x = 10001 THEN 9 ELSE x % 3 END FROM n;",
+        )
+        .await;
+        let db = Database::open_file(&path).await.unwrap();
+        let schema = crate::schema::introspect(&db).await.unwrap();
+        let facts = gather(&db, &schema, &CancellationToken::new()).await;
+        let kind = facts.column("big", "kind").unwrap();
+        assert!(kind.complete && !kind.exhaustive, "{kind:?}");
+
+        let (_dir, small) = gathered().await;
+        assert!(small.column("ordini", "stato").unwrap().exhaustive);
     }
 
     #[tokio::test]

@@ -381,3 +381,38 @@ fn a_large_query_stays_fast() {
     // Generous for debug builds on slow CI machines; release is far below the 20 ms target.
     assert!(elapsed.as_millis() < 250, "{elapsed:?}");
 }
+
+#[test]
+fn a_join_on_half_of_a_composite_key_is_flagged() {
+    let schema = Schema {
+        dialect: Dialect::Sqlite,
+        tables: vec![
+            table(None, "lines", &["order_id", "line", "qty"]),
+            table(None, "returns", &["id", "order_id", "line"]),
+        ],
+        relations: vec![Relation {
+            from_table: "returns".into(),
+            from_columns: vec!["order_id".into(), "line".into()],
+            to_table: "lines".into(),
+            to_columns: vec!["order_id".into(), "line".into()],
+            source: RelationSource::Declared,
+            confidence: None,
+        }],
+    };
+    let half = analyze(
+        "SELECT r.id FROM returns r JOIN lines l ON r.order_id = l.order_id",
+        &schema,
+    );
+    assert_eq!(kinds(&half), [DiagnosticKind::PartialKey]);
+    assert!(
+        half.diagnostics[0].message.contains("line is missing"),
+        "{:?}",
+        half.diagnostics
+    );
+
+    let full = analyze(
+        "SELECT r.id FROM returns r JOIN lines l ON r.order_id = l.order_id AND l.line = r.line",
+        &schema,
+    );
+    assert_eq!(kinds(&full), Vec::<DiagnosticKind>::new());
+}

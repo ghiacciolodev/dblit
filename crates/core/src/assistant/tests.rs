@@ -505,7 +505,8 @@ async fn tables_between_two_matches_are_added_to_connect_them() {
 async fn the_context_shrinks_to_fit_the_budget() {
     let fx = fixture().await;
     let all: Vec<usize> = (0..fx.schema.tables.len()).collect();
-    let full = context::render(&fx.schema, &Facts::default(), &all, 10_000);
+    let none = context::Keep::new();
+    let full = context::render(&fx.schema, &Facts::default(), &all, 10_000, &none);
     assert!(full.compacted.is_empty() && full.dropped.is_empty());
     assert!(
         full.text.contains("PRIMARY KEY (order_id, line_no)"),
@@ -518,9 +519,26 @@ async fn the_context_shrinks_to_fit_the_budget() {
         &Facts::default(),
         &all,
         crate::llm::estimate_tokens(&full.text) / 2,
+        &none,
     );
     assert!(!tight.compacted.is_empty() || !tight.dropped.is_empty());
     assert!(tight.text.len() < full.text.len());
+
+    // Shrunk tables keep the columns the question names.
+    let orders = fx
+        .schema
+        .tables
+        .iter()
+        .position(|t| t.id == "orders")
+        .unwrap();
+    let keep = select::question_columns(&fx.schema, "count by status");
+    let shrunk = context::render(&fx.schema, &Facts::default(), &[orders], 1, &keep);
+    assert_eq!(shrunk.dropped, [orders]);
+    let table = &fx.schema.tables[orders];
+    let compact = context::render_table(&fx.schema, &Facts::default(), table, Some(&keep));
+    assert!(compact.contains("  status INTEGER"), "{compact}");
+    assert!(compact.contains("  customer_id INTEGER"), "{compact}");
+    assert!(!compact.contains("ordered_at"), "{compact}");
 }
 
 #[tokio::test]

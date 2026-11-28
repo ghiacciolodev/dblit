@@ -286,7 +286,12 @@ export type Diagnostic = Diagnostic_Serialize | Diagnostic_Deserialize;
 
 export type DiagnosticKind = "unknown_table" | "unknown_column" | "ambiguous_column" | "unknown_alias" | 
 /**  A join on columns no declared or inferred relation connects: often a mistake. */
-"join_without_relation" | "syntax";
+"join_without_relation" | 
+/**
+ *  A join on a composite key that compares only some of its columns: it matches far more
+ *  rows than intended, and the query still runs.
+ */
+"partial_key" | "syntax";
 
 export type Diagnostic_Deserialize = {
 	kind: DiagnosticKind,

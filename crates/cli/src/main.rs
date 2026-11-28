@@ -33,6 +33,9 @@ enum Command {
         /// Print the messages the model would receive and stop, without calling it.
         #[arg(long)]
         dry_run: bool,
+        /// Notes on tables and columns to give the model, as in the app's notes panel.
+        #[arg(long)]
+        notes: Option<PathBuf>,
     },
     /// Run the question set against the assistant and report how often it is right.
     Eval {
@@ -63,6 +66,12 @@ enum Command {
         /// rules and examples, to compare the two.
         #[arg(long)]
         native_prompt: bool,
+        /// Notes on tables and columns; by default `<dataset>-notes.toml` when it exists.
+        #[arg(long)]
+        notes: Option<PathBuf>,
+        /// Run without any notes, to measure what they add.
+        #[arg(long)]
+        no_notes: bool,
         /// Write every answer, timing and table choice to this JSON file.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -114,6 +123,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             question,
             model,
             dry_run,
+            notes,
         } => {
             let loaded = config::load(&paths.config_file);
             for warning in &loaded.warnings {
@@ -126,6 +136,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
                 model.as_deref(),
                 question,
                 *dry_run,
+                notes.as_deref(),
             ))?;
             Ok(if answered {
                 ExitCode::SUCCESS
@@ -143,6 +154,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             whole_schema,
             candidates,
             native_prompt,
+            notes,
+            no_notes,
             out,
         } => {
             let loaded = config::load(&paths.config_file);
@@ -156,6 +169,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
                 whole_schema: *whole_schema,
                 candidates: *candidates,
                 native_prompt: *native_prompt,
+                notes: notes.clone(),
+                no_notes: *no_notes,
                 out: out.clone(),
             };
             tokio::runtime::Runtime::new()?.block_on(eval::run(&loaded.config, &options))?;

@@ -188,7 +188,14 @@ struct Conversation<'a> {
     facts: &'a Facts,
     settings: &'a Settings,
     question: &'a str,
-    /// What reading the question found, sent under it.
+    /// Values of the database the question names, found once.
+    hits: Vec<facts::ValueHit>,
+    /// The tables the question is about, for the join paths.
+    core: Vec<usize>,
+    /// Columns the question names: kept when the schema is cut to fit the budget.
+    keep: context::Keep,
+    /// What reading the question found, sent under it; written in `open` from the tables that
+    /// made it into the prompt, so no note points at a table the model does not see.
     notes: Vec<String>,
     on_step: &'a (dyn Fn(Step) + Send + Sync),
     chosen: Vec<usize>,
@@ -217,21 +224,15 @@ impl<'a> Conversation<'a> {
         } else {
             select::choose(schema, question, settings.max_tables, &holding_values)
         };
-        let chosen_ids: Vec<String> = chosen
-            .iter()
-            .filter_map(|&i| schema.tables.get(i).map(|t| t.id.clone()))
-            .collect();
         let mut conversation = Self {
             schema,
             facts,
             settings,
             question,
-            notes: {
-                let mut notes = hints::for_question(question, schema, facts, &hits, &chosen_ids);
-                let core = select::core_tables(schema, question, &holding_values);
-                notes.extend(select::join_paths(schema, &core, &chosen));
-                notes
-            },
+            core: select::core_tables(schema, question, &holding_values),
+            keep: select::question_columns(schema, question),
+            hits,
+            notes: Vec::new(),
             on_step,
             chosen,
             messages: Vec::new(),
@@ -262,8 +263,20 @@ impl<'a> Conversation<'a> {
                 self.facts,
                 &self.chosen,
                 self.settings.schema_budget_tokens,
+                &self.keep,
             )
         };
+        let sent: Vec<String> = rendered
+            .included
+            .iter()
+            .filter_map(|&i| self.schema.tables.get(i).map(|t| t.id.clone()))
+            .collect();
+        self.notes = hints::for_question(self.question, self.schema, self.facts, &self.hits, &sent);
+        self.notes.extend(select::join_paths(
+            self.schema,
+            &self.core,
+            &rendered.included,
+        ));
         let ids = |indices: &[usize]| {
             indices
                 .iter()
@@ -815,16 +828,21 @@ fn check(
         };
     }
     let footprint = analyze::analyze(sql, schema);
+    // Half of a composite key is only a warning in the editor, where a person decides; from
+    // the model it is a mistake every time, so it always asks for a fix.
+    let must_fix = |d: &&crate::analyze::Diagnostic| {
+        d.severity == Severity::Error || d.kind == crate::analyze::DiagnosticKind::PartialKey
+    };
     let errors: Vec<String> = footprint
         .diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Error)
+        .filter(must_fix)
         .map(|d| d.message.clone())
         .collect();
     let warnings: Vec<String> = footprint
         .diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Warning)
+        .filter(|d| !must_fix(d))
         .map(|d| d.message.clone())
         .collect();
     let can_retry = attempt < settings.max_repair_attempts;

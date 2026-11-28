@@ -38,6 +38,9 @@ pub struct Options {
     pub whole_schema: bool,
     pub candidates: Option<u8>,
     pub native_prompt: bool,
+    /// Notes file; `None` looks for `<dataset>-notes.toml` next to the dataset.
+    pub notes: Option<PathBuf>,
+    pub no_notes: bool,
     pub out: Option<PathBuf>,
 }
 
@@ -82,6 +85,8 @@ struct Report {
     started_unix: u64,
     max_repair_attempts: u8,
     whole_schema: bool,
+    /// The notes file the run used, if any: results with and without notes are not comparable.
+    notes: Option<String>,
     context_tokens: u32,
     schema_budget_tokens: u32,
     /// What Ollama reported for the model in memory at the end: weights plus context cache.
@@ -128,18 +133,9 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
     })?;
     let timeout = Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get()));
     let settings = settings_for(config, options, &model, timeout);
-    let facts = dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
+    let (facts, notes_file) = facts_for(&db, &schema, options).await?;
 
-    println!(
-        "{} questions, model {model}, repairs {}, {}",
-        cases.len(),
-        settings.max_repair_attempts,
-        if settings.whole_schema {
-            "whole schema"
-        } else {
-            "tables chosen by name"
-        }
-    );
+    print_header(cases.len(), &model, &settings, notes_file.as_deref());
     let started = Instant::now();
     let mut records = Vec::with_capacity(cases.len());
     for (index, case) in cases.iter().enumerate() {
@@ -183,6 +179,7 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
             .map_or(0, |d| d.as_secs()),
         max_repair_attempts: settings.max_repair_attempts,
         whole_schema: settings.whole_schema,
+        notes: notes_file.as_ref().map(|p| p.display().to_string()),
         context_tokens: llm.context_tokens.get(),
         schema_budget_tokens: settings.schema_budget_tokens,
         memory_bytes,
@@ -211,6 +208,51 @@ fn settings_for(config: &Config, options: &Options, model: &str, timeout: Durati
     }
     settings.whole_schema = options.whole_schema;
     settings
+}
+
+fn print_header(questions: usize, model: &str, settings: &Settings, notes: Option<&Path>) {
+    println!(
+        "{questions} questions, model {model}, repairs {}, {}",
+        settings.max_repair_attempts,
+        if settings.whole_schema {
+            "whole schema"
+        } else {
+            "tables chosen by name"
+        }
+    );
+    println!(
+        "notes: {}",
+        notes.map_or_else(|| "none".to_owned(), |p| p.display().to_string())
+    );
+}
+
+/// The column facts read from the data, plus the notes the run uses, if any.
+async fn facts_for(
+    db: &Database,
+    schema: &Schema,
+    options: &Options,
+) -> anyhow::Result<(dblit_core::assistant::facts::Facts, Option<PathBuf>)> {
+    let mut facts =
+        dblit_core::assistant::facts::gather(db, schema, &CancellationToken::new()).await;
+    let notes_file = notes_path(options);
+    if let Some(path) = &notes_file {
+        let notes = eval::load_notes(path)?;
+        facts.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
+    }
+    Ok((facts, notes_file))
+}
+
+/// The notes the run uses: the given file, else `<dataset>-notes.toml` when it exists.
+fn notes_path(options: &Options) -> Option<PathBuf> {
+    if options.no_notes {
+        return None;
+    }
+    if let Some(path) = &options.notes {
+        return Some(path.clone());
+    }
+    let stem = options.dataset.file_stem()?.to_string_lossy().into_owned();
+    let guess = options.dataset.with_file_name(format!("{stem}-notes.toml"));
+    guess.exists().then_some(guess)
 }
 
 async fn run_case(

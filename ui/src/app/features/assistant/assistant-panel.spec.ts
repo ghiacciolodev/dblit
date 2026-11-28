@@ -161,6 +161,58 @@ describe('AssistantPanel', () => {
     expect(session.query()).toBe('SELECT total FROM orders');
   });
 
+  it('switches to a model API and saves the key without keeping it', async () => {
+    const saved: { provider: string; url: string; key: string | null }[] = [];
+    const { el, fixture } = await render({
+      saveModelSettings: async (choice, apiKey) => {
+        saved.push({ provider: choice.provider, url: choice.api_url, key: apiKey });
+        return {
+          ...assistantReady,
+          provider: choice.provider,
+          url: choice.api_url,
+          model: choice.api_model,
+          local: false,
+          version: null,
+          models: [],
+          key_set: apiKey !== null,
+        };
+      },
+    });
+
+    const api = el.querySelector('input[value=api]') as HTMLInputElement;
+    api.click();
+    fixture.detectChanges();
+    const key = el.querySelector('input[type=password]') as HTMLInputElement;
+    key.value = 'gsk_test';
+    key.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    button(el, 'Save').click();
+    await settle();
+    fixture.detectChanges();
+
+    expect(saved).toEqual([
+      { provider: 'api', url: 'https://api.groq.com/openai/v1', key: 'gsk_test' },
+    ]);
+    expect((el.querySelector('input[type=password]') as HTMLInputElement).value).toBe('');
+    expect(el.textContent).toContain('never values read from the database');
+    expect(el.querySelector('#assistant-question')).not.toBeNull();
+  });
+
+  it('asks for a key when the model API has none', async () => {
+    const { el } = await render({
+      assistantStatus: async () => ({
+        ...assistantReady,
+        provider: 'api',
+        url: 'https://api.groq.com/openai/v1',
+        local: false,
+        error: 'no API key is set for the model API',
+        key_set: false,
+      }),
+    });
+    expect(el.textContent).toContain('no key is saved');
+    expect(el.querySelector('#assistant-question')).toBeNull();
+  });
+
   it('shows model errors', async () => {
     const { el, fixture } = await render({
       askAssistant: async () => {

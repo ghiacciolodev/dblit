@@ -20,7 +20,16 @@ const ENV_PREFIX: &str = "DBLIT_";
 const LOG_ENV: &str = "DBLIT_LOG";
 /// `DBLIT_*` variables that are not configuration keys. Without this list they would show up as
 /// "unknown key" warnings.
-const RESERVED_ENV_KEYS: &[&str] = &["CONFIG_DIR", "DATA_DIR", "LOG", "TEST_REUSE_DEV_DB"];
+const RESERVED_ENV_KEYS: &[&str] = &[
+    "API_KEY",
+    "CONFIG_DIR",
+    "DATA_DIR",
+    "LOG",
+    "TEST_REUSE_DEV_DB",
+];
+/// The key for the model API, for the command line and machines without a keychain. The app
+/// keeps it in the system keychain instead; it is never read from or written to `config.toml`.
+pub const API_KEY_ENV: &str = "DBLIT_API_KEY";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -75,11 +84,16 @@ pub enum Theme {
     Dark,
 }
 
-/// The local model that writes SQL. Only Ollama for now: nothing leaves the computer.
+/// The model that writes SQL: Ollama on this computer by default, or a model API the user turns
+/// on with a key. Either way it receives the schema and the user's notes, never values read from
+/// the database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, deny_unknown_fields)]
 pub struct Llm {
+    pub provider: ProviderKind,
+    /// The remote model, used when `provider` is `api`.
+    pub api: ApiLlm,
     pub url: HttpUrl,
     pub model: ModelName,
     /// Empty means the same model as `model`.
@@ -108,6 +122,40 @@ pub struct Llm {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// Ollama, at `llm.url`.
+    #[default]
+    Local,
+    /// A server speaking the `OpenAI` chat completions protocol, at `llm.api.url`.
+    Api,
+}
+
+/// A model reached over the network with an API key, such as Groq.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(default, deny_unknown_fields)]
+pub struct ApiLlm {
+    /// Base URL of the OpenAI-compatible API, the part before `/chat/completions`.
+    pub url: ApiUrl,
+    pub model: ModelName,
+    /// Prompt plus reply the model accepts; the remote server enforces its own limit too.
+    pub context_tokens: ContextTokens,
+}
+
+impl Default for ApiLlm {
+    fn default() -> Self {
+        Self {
+            // Free for testing, and fast: a large open model answers in about a second.
+            url: ApiUrl("https://api.groq.com/openai/v1".into()),
+            model: ModelName("openai/gpt-oss-120b".into()),
+            context_tokens: ContextTokens(131_072),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
 pub enum ReplyFormatSetting {
     #[default]
     Auto,
@@ -118,6 +166,8 @@ pub enum ReplyFormatSetting {
 impl Default for Llm {
     fn default() -> Self {
         Self {
+            provider: ProviderKind::Local,
+            api: ApiLlm::default(),
             url: HttpUrl("http://127.0.0.1:11434".into()),
             // Picked for an ordinary PC without a usable GPU: about 2.5 GB of RAM at Q4.
             model: ModelName("qwen3:4b".into()),
@@ -268,6 +318,48 @@ impl TryFrom<String> for HttpUrl {
 
 impl From<HttpUrl> for String {
     fn from(value: HttpUrl) -> Self {
+        value.0
+    }
+}
+
+/// Where a model API lives. `https://` only, so the key never travels in clear; plain `http://`
+/// is accepted for this computer, where servers such as LM Studio or llama.cpp listen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(try_from = "String", into = "String")]
+pub struct ApiUrl(String);
+
+impl ApiUrl {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ApiUrl {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let value = value.trim().trim_end_matches('/');
+        let host = |rest: &str| rest.split(['/', ':']).next().unwrap_or_default().to_owned();
+        let ok = match (
+            value.strip_prefix("https://"),
+            value.strip_prefix("http://"),
+        ) {
+            (Some(rest), _) => !host(rest).is_empty(),
+            (None, Some(rest)) => matches!(host(rest).as_str(), "localhost" | "127.0.0.1"),
+            (None, None) => false,
+        };
+        if ok {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err("expected an https:// URL, or http:// on localhost".into())
+        }
+    }
+}
+
+impl From<ApiUrl> for String {
+    fn from(value: ApiUrl) -> Self {
         value.0
     }
 }
@@ -573,6 +665,101 @@ fn set_path(root: &mut Value, path: &[String], value: Value) {
     }
 }
 
+/// The model choice made in the interface, written into `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderChoice {
+    pub provider: ProviderKind,
+    pub api_url: String,
+    pub api_model: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("{key}: {reason}")]
+    Invalid { key: &'static str, reason: String },
+    #[error("{path} is not valid TOML: {reason}")]
+    Unreadable { path: String, reason: String },
+    #[error("cannot write {path}: {reason}")]
+    Write { path: String, reason: String },
+}
+
+/// Writes the model choice into `config_file` and returns the configuration with it applied.
+///
+/// Only `llm.provider`, `llm.api.url` and `llm.api.model` change: the rest of the file, comments
+/// included, stays as the user wrote it.
+///
+/// # Errors
+///
+/// Fails when a value is invalid, the file is not valid TOML, or it cannot be written.
+pub fn save_provider(
+    config_file: &Path,
+    current: &Config,
+    choice: &ProviderChoice,
+) -> Result<Config, SaveError> {
+    let url = ApiUrl::try_from(choice.api_url.clone()).map_err(|reason| SaveError::Invalid {
+        key: "llm.api.url",
+        reason,
+    })?;
+    let model = ModelName::try_from(choice.api_model.trim().to_owned()).map_err(|reason| {
+        SaveError::Invalid {
+            key: "llm.api.model",
+            reason,
+        }
+    })?;
+    let path = config_file.display().to_string();
+    let text = match std::fs::read_to_string(config_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            format!("version = {CURRENT_VERSION}\n")
+        }
+        Err(error) => {
+            return Err(SaveError::Write {
+                path,
+                reason: error.to_string(),
+            });
+        }
+    };
+    let unreadable = |reason: String| SaveError::Unreadable {
+        path: path.clone(),
+        reason,
+    };
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| unreadable(e.to_string()))?;
+    let kind = match choice.provider {
+        ProviderKind::Local => "local",
+        ProviderKind::Api => "api",
+    };
+    let llm = document
+        .entry("llm")
+        .or_insert_with(toml_edit::table)
+        .as_table_mut()
+        .ok_or_else(|| unreadable("llm is not a table".into()))?;
+    llm["provider"] = toml_edit::value(kind);
+    let api = llm
+        .entry("api")
+        .or_insert_with(toml_edit::table)
+        .as_table_mut()
+        .ok_or_else(|| unreadable("llm.api is not a table".into()))?;
+    api["url"] = toml_edit::value(url.as_str());
+    api["model"] = toml_edit::value(model.as_str());
+    let write_error = |e: std::io::Error| SaveError::Write {
+        path: path.clone(),
+        reason: e.to_string(),
+    };
+    if let Some(parent) = config_file.parent() {
+        std::fs::create_dir_all(parent).map_err(write_error)?;
+    }
+    std::fs::write(config_file, document.to_string()).map_err(write_error)?;
+
+    let mut config = current.clone();
+    config.llm.provider = choice.provider;
+    config.llm.api.url = url;
+    config.llm.api.model = model;
+    Ok(config)
+}
+
 #[cfg(test)]
 // figment::Jail fixes the closure's error type to figment::Error; it cannot be boxed from here.
 #[allow(clippy::result_large_err)]
@@ -582,6 +769,47 @@ mod tests {
 
     fn load_in(jail: &Jail) -> LoadedConfig {
         load(&jail.directory().join("config.toml"))
+    }
+
+    #[test]
+    fn api_urls_need_tls_unless_local() {
+        assert!(ApiUrl::try_from("https://api.groq.com/openai/v1/".to_owned()).is_ok());
+        assert!(ApiUrl::try_from("http://localhost:1234/v1".to_owned()).is_ok());
+        assert!(ApiUrl::try_from("http://api.groq.com/openai/v1".to_owned()).is_err());
+        assert!(ApiUrl::try_from("https://".to_owned()).is_err());
+        assert!(ApiUrl::try_from("ftp://example.com".to_owned()).is_err());
+    }
+
+    #[test]
+    fn saving_the_provider_keeps_the_rest_of_the_file() {
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "config.toml",
+                "version = 1\n\n# my limits\n[limits]\nmax_rows = 50\n",
+            )?;
+            let path = jail.directory().join("config.toml");
+            let choice = ProviderChoice {
+                provider: ProviderKind::Api,
+                api_url: "https://example.com/v1".into(),
+                api_model: "some-model".into(),
+            };
+            let saved = save_provider(&path, &Config::default(), &choice).expect("saved");
+            assert_eq!(saved.llm.provider, ProviderKind::Api);
+            let text = std::fs::read_to_string(&path).expect("read back");
+            assert!(text.contains("# my limits"), "{text}");
+            let loaded = load(&path);
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.llm.provider, ProviderKind::Api);
+            assert_eq!(loaded.config.llm.api.url.as_str(), "https://example.com/v1");
+            assert_eq!(loaded.config.limits.max_rows.get(), 50);
+
+            let bad = ProviderChoice {
+                api_url: "http://example.com".into(),
+                ..choice
+            };
+            assert!(save_provider(&path, &Config::default(), &bad).is_err());
+            Ok(())
+        });
     }
 
     #[test]

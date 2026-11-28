@@ -1,13 +1,15 @@
-//! Commands for the SQL assistant: whether Ollama and the model are there, downloading the
-//! model, and asking a question with the steps streamed over a channel.
+//! Commands for the SQL assistant: which model it uses, whether that model is ready,
+//! downloading a local model, and asking a question with the steps streamed over a channel.
 
 use std::time::Duration;
 
 use dblit_core::assistant::prompt::ReplyFormat;
 use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
-use dblit_core::config::SampleRowsPolicy;
-use dblit_core::llm::{LlmError, LocalModel, PullProgress};
+use dblit_core::config::{self, ProviderChoice, ProviderKind};
+use dblit_core::llm::{LlmError, LocalModel, Model, Provider, PullProgress};
+use dblit_core::secrets;
 use dblit_core::store::{Note, Outcome};
+use secrecy::SecretString;
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -17,25 +19,36 @@ use crate::commands::{CommandError, ErrorCode, current, remember};
 
 /// Long enough for any question a person types; a paste of a whole document is not one.
 const MAX_QUESTION_LEN: usize = 4000;
+/// API keys are a few dozen to a couple of hundred characters.
+const MAX_KEY_LEN: usize = 1024;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct AssistantStatus {
+    pub provider: ProviderKind,
     pub url: String,
     pub model: String,
-    /// False when the configured endpoint is another machine: it then receives the schema.
+    /// False when the model runs on another machine: it then receives the schema.
     pub local: bool,
-    /// Ollama's version when it answered.
+    /// Ollama's version when it answered; always `None` for a model API.
     pub version: Option<String>,
-    /// Why Ollama could not be reached, for the setup screen.
+    /// Why the model cannot be used now, for the setup screen.
     pub error: Option<String>,
     pub models: Vec<LocalModel>,
     pub model_installed: bool,
+    /// The model API settings, shown in the panel even while the local model is in use.
+    pub api_url: String,
+    pub api_model: String,
+    /// Whether a key for the model API is saved; the key itself never leaves the backend.
+    pub key_set: bool,
 }
 
 impl From<LlmError> for CommandError {
     fn from(error: LlmError) -> Self {
         let code = match error {
-            LlmError::Unreachable { .. } | LlmError::ModelMissing(_) => ErrorCode::ModelUnavailable,
+            LlmError::Unreachable { .. }
+            | LlmError::ModelMissing(_)
+            | LlmError::KeyMissing
+            | LlmError::KeyRefused(_) => ErrorCode::ModelUnavailable,
             LlmError::Cancelled => ErrorCode::Cancelled,
             _ => ErrorCode::ModelFailed,
         };
@@ -67,20 +80,35 @@ fn same_model(installed: &str, wanted: &str) -> bool {
     full(installed) == full(wanted)
 }
 
-/// Whether Ollama runs and the configured model is installed. Never fails: an unreachable Ollama
-/// is a state the setup screen explains, not an error.
+/// Whether the model in use is ready. Never fails: an unreachable Ollama or a missing key is a
+/// state the setup screen explains, not an error.
 #[tauri::command]
 #[specta::specta]
 pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantStatus, CommandError> {
-    let ollama = &state.ollama;
+    let (settings, model) = state.active_model();
     let mut status = AssistantStatus {
-        url: ollama.url().to_owned(),
-        model: state.config.config.llm.model.as_str().to_owned(),
-        local: ollama.is_local(),
+        provider: settings.provider,
+        url: model.url().to_owned(),
+        model: model.model().to_owned(),
+        local: model.is_local(),
         version: None,
         error: None,
         models: Vec::new(),
         model_installed: false,
+        api_url: settings.api.url.as_str().to_owned(),
+        api_model: settings.api.model.as_str().to_owned(),
+        key_set: secrets::api_key(state.secrets.as_ref()).is_some(),
+    };
+    let ollama = match model.as_ref() {
+        Model::Local(ollama) => ollama,
+        Model::Api(_) => {
+            // Nothing to install; whether the key works shows with the first question.
+            status.model_installed = true;
+            if !status.key_set {
+                status.error = Some(LlmError::KeyMissing.to_string());
+            }
+            return Ok(status);
+        }
     };
     match ollama.version().await {
         Ok(version) => status.version = Some(version),
@@ -99,6 +127,56 @@ pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantSta
     Ok(status)
 }
 
+/// Switches between the local model and a model API, saving the choice in `config.toml`.
+/// `api_key`, when given, replaces the saved key in the system keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_model_settings(
+    choice: ProviderChoice,
+    api_key: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AssistantStatus, CommandError> {
+    if let Some(key) = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        if key.len() > MAX_KEY_LEN || key.chars().any(char::is_whitespace) {
+            return Err(CommandError::new(
+                ErrorCode::InvalidInput,
+                "invalid API key",
+            ));
+        }
+        state
+            .secrets
+            .set(secrets::API_KEY, &SecretString::from(key.to_owned()))?;
+    }
+    let (settings, _) = state.active_model();
+    let mut current = state.config.config.clone();
+    current.llm = settings;
+    let saved = config::save_provider(&state.paths.config_file, &current, &choice)
+        .map_err(|e| CommandError::new(ErrorCode::InvalidInput, e.to_string()))?;
+    rebuild_model(&state, saved.llm)?;
+    // The key is not logged; which provider is in use is.
+    tracing::info!(provider = ?choice.provider, "model settings saved");
+    assistant_status(state).await
+}
+
+/// Removes the saved model API key from the system keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_api_key(state: State<'_, AppState>) -> Result<AssistantStatus, CommandError> {
+    state.secrets.delete(secrets::API_KEY)?;
+    let (settings, _) = state.active_model();
+    rebuild_model(&state, settings)?;
+    assistant_status(state).await
+}
+
+fn rebuild_model(state: &AppState, settings: config::Llm) -> Result<(), CommandError> {
+    let key = (settings.provider == ProviderKind::Api)
+        .then(|| secrets::api_key(state.secrets.as_ref()))
+        .flatten();
+    let model = Model::from_config(&settings, None, key)?;
+    state.set_active_model(settings, model);
+    Ok(())
+}
+
 /// Downloads the configured model through Ollama. The interface asks the user first; cancelling
 /// the assistant also stops the download.
 #[tauri::command]
@@ -107,16 +185,23 @@ pub async fn pull_model(
     on_progress: Channel<PullProgress>,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
+    let (_, model) = state.active_model();
+    let Model::Local(ollama) = model.as_ref() else {
+        return Err(CommandError::new(
+            ErrorCode::InvalidInput,
+            "a model API has nothing to download",
+        ));
+    };
     let (id, token) = state.start_assistant();
     let sink = move |progress: PullProgress| {
         // A closed window drops the channel; the download simply continues unobserved.
         let _ = on_progress.send(progress);
     };
-    let outcome = state.ollama.pull(&sink, &token).await;
+    let outcome = ollama.pull(&sink, &token).await;
     state.finish_assistant(id);
     tracing::info!(
         ok = outcome.is_ok(),
-        model = state.config.config.llm.model.as_str(),
+        model = ollama.model(),
         "model download finished"
     );
     Ok(outcome?)
@@ -140,30 +225,25 @@ pub async fn ask_assistant(
     let session = current(&state).await?;
     let schema = session.schema()?;
     let config = &state.config.config;
+    let (llm, model) = state.active_model();
     let mut settings = Settings::new(
-        config.llm.schema_budget_tokens.get(),
-        config.llm.max_repair_attempts.get(),
+        llm.schema_budget_tokens.get(),
+        llm.max_repair_attempts.get(),
         config.limits.max_rows.get(),
         Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get())),
     );
-    settings.reply_format =
-        ReplyFormat::resolve(config.llm.reply_format, config.llm.model.as_str());
+    settings.reply_format = ReplyFormat::resolve(llm.reply_format, model.model());
     if settings.reply_format == ReplyFormat::Sql {
-        settings.candidates = config.llm.candidates.clamp(1, 7);
+        settings.candidates = llm.candidates.clamp(1, 7);
     }
 
     let (id, token) = state.start_assistant();
     let sink = move |step: Step| {
         let _ = on_step.send(step);
     };
-    // Values are data. A model on this computer may see them unless the user said never; one on
-    // another machine only if the user said always.
-    let policy = config.privacy.sample_rows_to_model;
-    let allow_values = match policy {
-        SampleRowsPolicy::Always => true,
-        SampleRowsPolicy::Ask => state.ollama.is_local(),
-        SampleRowsPolicy::Never => false,
-    };
+    // Values are data. A model API never sees them: it gets the schema and the notes. A local
+    // model may, unless the user said never.
+    let allow_values = model.may_see_values(config.privacy.sample_rows_to_model);
     let known = session
         .facts(
             &state.store,
@@ -175,7 +255,7 @@ pub async fn ask_assistant(
     // Questions and SQL can contain data, so they are logged only at debug level.
     tracing::debug!(%question, "assistant question");
     let outcome = assistant::ask(
-        &state.ollama,
+        model.as_ref(),
         &session.db,
         &schema,
         &known,

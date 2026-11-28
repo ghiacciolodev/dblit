@@ -18,7 +18,7 @@ use dblit_core::connect::Database;
 use dblit_core::eval::{self, Case, Difficulty};
 use dblit_core::exec::{self, QueryResult};
 use dblit_core::guard::{GuardContext, guard};
-use dblit_core::llm::{LlmError, Ollama, OllamaSettings};
+use dblit_core::llm::{LlmError, Model, Provider};
 use dblit_core::schema::{self, Schema};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -119,27 +119,28 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
     schema::infer_relations(&mut schema);
 
     let llm = &config.llm;
-    let model = options
-        .model
-        .clone()
-        .unwrap_or_else(|| llm.model.as_str().to_owned());
-    let ollama = Ollama::new(OllamaSettings {
-        url: llm.url.as_str().to_owned(),
-        model: model.clone(),
-        context_tokens: llm.context_tokens.get(),
-        keep_alive_minutes: llm.keep_alive_minutes,
-        use_gpu: llm.use_gpu,
-        threads: llm.threads,
-    })?;
+    let provider = Model::from_config(
+        llm,
+        options.model.as_deref(),
+        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore),
+    )?;
+    let model = provider.model().to_owned();
     let timeout = Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get()));
     let settings = settings_for(config, options, &model, timeout);
-    let (facts, notes_file) = facts_for(&db, &schema, options).await?;
+    // The same rule as the app: a model API gets the schema and the notes, never values.
+    let values = provider.may_see_values(config.privacy.sample_rows_to_model);
+    let (facts, notes_file) = facts_for(&db, &schema, options, values).await?;
 
     print_header(cases.len(), &model, &settings, notes_file.as_deref());
+    println!(
+        "server: {}, values from the data: {}",
+        provider.url(),
+        if values { "sent" } else { "not sent" }
+    );
     let started = Instant::now();
     let mut records = Vec::with_capacity(cases.len());
     for (index, case) in cases.iter().enumerate() {
-        let record = run_case(&ollama, &db, &schema, &facts, &settings, case, timeout).await?;
+        let record = run_case(&provider, &db, &schema, &facts, &settings, case, timeout).await?;
         println!(
             "[{:>2}/{}] {:<9} {:<6} {:<7} {} att {:>5.1} s{}",
             index + 1,
@@ -164,12 +165,15 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
         }
     }
 
-    let memory_bytes = ollama.loaded().await.ok().and_then(|models| {
-        models
-            .into_iter()
-            .find(|(name, _)| *name == model)
-            .map(|(_, size)| size)
-    });
+    let memory_bytes = match &provider {
+        Model::Local(ollama) => ollama.loaded().await.ok().and_then(|models| {
+            models
+                .into_iter()
+                .find(|(name, _)| *name == model)
+                .map(|(_, size)| size)
+        }),
+        Model::Api(_) => None,
+    };
     let report = Report {
         model,
         dataset: options.dataset.display().to_string(),
@@ -180,7 +184,7 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
         max_repair_attempts: settings.max_repair_attempts,
         whole_schema: settings.whole_schema,
         notes: notes_file.as_ref().map(|p| p.display().to_string()),
-        context_tokens: llm.context_tokens.get(),
+        context_tokens: provider.context_tokens(),
         schema_budget_tokens: settings.schema_budget_tokens,
         memory_bytes,
         records,
@@ -231,9 +235,13 @@ async fn facts_for(
     db: &Database,
     schema: &Schema,
     options: &Options,
+    values: bool,
 ) -> anyhow::Result<(dblit_core::assistant::facts::Facts, Option<PathBuf>)> {
-    let mut facts =
-        dblit_core::assistant::facts::gather(db, schema, &CancellationToken::new()).await;
+    let mut facts = if values {
+        dblit_core::assistant::facts::gather(db, schema, &CancellationToken::new()).await
+    } else {
+        dblit_core::assistant::facts::Facts::default()
+    };
     let notes_file = notes_path(options);
     if let Some(path) = &notes_file {
         let notes = eval::load_notes(path)?;
@@ -256,7 +264,7 @@ fn notes_path(options: &Options) -> Option<PathBuf> {
 }
 
 async fn run_case(
-    ollama: &Ollama,
+    provider: &Model,
     db: &Database,
     schema: &Schema,
     facts: &dblit_core::assistant::facts::Facts,
@@ -289,7 +297,7 @@ async fn run_case(
     };
     let started = Instant::now();
     let answer = assistant::ask(
-        ollama,
+        provider,
         db,
         schema,
         facts,

@@ -26,8 +26,12 @@ keyring = "4.2.0"
 getrandom = "0.3"
 proptest = "1"
 rcgen = "0.14.10"
-# No TLS: the only server it talks to is Ollama on this computer, over plain HTTP.
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
+# TLS for model APIs the user turns on with a key; Ollama on this computer stays plain HTTP.
+# No bundled crypto provider: ring is installed at startup, the same one sqlx already uses,
+# and the operating system's verifier trusts corporate CAs like the database connections do.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+toml_edit = "0.25.20"
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

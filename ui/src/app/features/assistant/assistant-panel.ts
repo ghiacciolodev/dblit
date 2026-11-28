@@ -3,11 +3,12 @@ import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal } fr
 
 import { AssistantStore } from '../../core/assistant.store';
 import { SessionStore } from '../../core/session.store';
+import { ModelSettings } from './model-settings';
 import { NotesEditor } from './notes-editor';
 
 @Component({
   selector: 'app-assistant-panel',
-  imports: [DecimalPipe, NotesEditor],
+  imports: [DecimalPipe, ModelSettings, NotesEditor],
   templateUrl: './assistant-panel.html',
   styleUrl: './assistant-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

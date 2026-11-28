@@ -10,7 +10,7 @@ use dblit_core::assistant::{self, Answer, Settings, Step};
 use dblit_core::config::Config;
 use dblit_core::connect::Database;
 use dblit_core::exec::Cell;
-use dblit_core::llm::{GenerateRequest, Generated, LlmError, Ollama, OllamaSettings, Provider};
+use dblit_core::llm::{GenerateRequest, Generated, LlmError, Model, Provider};
 use dblit_core::schema;
 use tokio_util::sync::CancellationToken;
 
@@ -32,15 +32,12 @@ pub async fn run(
     schema::infer_relations(&mut schema);
 
     let llm = &config.llm;
-    let model = model.unwrap_or(llm.model.as_str()).to_owned();
-    let ollama = Ollama::new(OllamaSettings {
-        url: llm.url.as_str().to_owned(),
-        model: model.clone(),
-        context_tokens: llm.context_tokens.get(),
-        keep_alive_minutes: llm.keep_alive_minutes,
-        use_gpu: llm.use_gpu,
-        threads: llm.threads,
-    })?;
+    let provider = Model::from_config(
+        llm,
+        model,
+        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore),
+    )?;
+    let model = provider.model().to_owned();
     let mut settings = Settings::new(
         llm.schema_budget_tokens.get(),
         llm.max_repair_attempts.get(),
@@ -52,8 +49,12 @@ pub async fn run(
         settings.candidates = llm.candidates.clamp(1, 7);
     }
 
-    let mut facts =
-        dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
+    // A model API gets the schema and the notes, never values read from the data.
+    let mut facts = if provider.may_see_values(config.privacy.sample_rows_to_model) {
+        dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await
+    } else {
+        dblit_core::assistant::facts::Facts::default()
+    };
     if let Some(path) = notes {
         let notes = dblit_core::eval::load_notes(path)?;
         facts.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
@@ -73,10 +74,10 @@ pub async fn run(
         .await;
         return Ok(matches!(answer, Err(assistant::AssistError::Cancelled)));
     }
-    eprintln!("model: {model}");
+    eprintln!("model: {model} at {}", provider.url());
     let started = Instant::now();
     let answer = assistant::ask(
-        &ollama,
+        &provider,
         &db,
         &schema,
         &facts,

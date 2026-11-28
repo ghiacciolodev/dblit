@@ -47,6 +47,20 @@ pub fn connection_key(id: &str) -> String {
     format!("connection:{id}")
 }
 
+/// The key the model API key is stored under.
+pub const API_KEY: &str = "llm:api_key";
+
+/// The model API key: `DBLIT_API_KEY` when set, otherwise the one saved in the store.
+#[must_use]
+pub fn api_key(store: &dyn SecretStore) -> Option<SecretString> {
+    if let Ok(key) = std::env::var(crate::config::API_KEY_ENV)
+        && !key.trim().is_empty()
+    {
+        return Some(SecretString::from(key.trim().to_owned()));
+    }
+    store.get(API_KEY).ok().flatten()
+}
+
 pub struct KeychainStore;
 
 impl KeychainStore {

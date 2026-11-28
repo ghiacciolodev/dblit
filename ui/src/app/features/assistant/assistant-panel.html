@@ -5,8 +5,23 @@
   }
 </header>
 
+<details class="model-settings">
+  <summary i18n="@@assistant.modelSettings">Model</summary>
+  <app-model-settings />
+</details>
+
 @if (assistant.status(); as status) {
-  @if (status.error !== null) {
+  @if (status.provider === 'api' && !status.key_set) {
+    <section class="setup" role="status">
+      <p i18n="@@assistant.noKey">
+        The assistant is set to use a model API at <code>{{ status.url }}</code>, and no key is
+        saved. Add one under Model above, or switch back to the local model.
+      </p>
+      @if (assistant.error(); as error) {
+        <p class="error" role="alert">{{ error }}</p>
+      }
+    </section>
+  } @else if (status.error !== null) {
     <section class="setup" role="status">
       <p i18n="@@assistant.noOllama">
         Ollama is not running at <code>{{ status.url }}</code>. The assistant uses a model that runs
@@ -72,7 +87,12 @@
       }
     </section>
   } @else {
-    @if (!status.local) {
+    @if (status.provider === 'api') {
+      <p class="warning" role="status" i18n="@@assistant.api">
+        The model runs at {{ status.url }}: it receives the schema of the tables it uses, your notes
+        and your questions, never values read from the database.
+      </p>
+    } @else if (!status.local) {
       <p class="warning" role="status" i18n="@@assistant.remote">
         The model runs on another machine ({{ status.url }}): it receives the schema of the tables
         it uses and your questions.

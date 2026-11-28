@@ -116,11 +116,7 @@ impl Ollama {
     /// Fails only if the HTTP client cannot be built, which means the system is out of
     /// resources.
     pub fn new(settings: OllamaSettings) -> Result<Self, LlmError> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(READ_TIMEOUT)
-            .build()
-            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        let http = super::http_client(CONNECT_TIMEOUT, READ_TIMEOUT)?;
         Ok(Self { http, settings })
     }
 
@@ -452,15 +448,15 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, LlmEr
 }
 
 /// Splits a streamed body into lines, bounded in length, and stops when cancelled. Dropping the
-/// response closes the connection, which makes Ollama stop generating.
-struct LineReader {
+/// response closes the connection, which makes the server stop generating.
+pub(crate) struct LineReader {
     stream: futures_util::stream::BoxStream<'static, reqwest::Result<bytes::Bytes>>,
     buffer: Vec<u8>,
     finished: bool,
 }
 
 impl LineReader {
-    fn new(response: reqwest::Response) -> Self {
+    pub(crate) fn new(response: reqwest::Response) -> Self {
         Self {
             stream: response.bytes_stream().boxed(),
             buffer: Vec::new(),
@@ -468,7 +464,10 @@ impl LineReader {
         }
     }
 
-    async fn next(&mut self, cancel: &CancellationToken) -> Result<Option<Vec<u8>>, LlmError> {
+    pub(crate) async fn next(
+        &mut self,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Vec<u8>>, LlmError> {
         loop {
             if let Some(end) = self.buffer.iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = self.buffer.drain(..=end).collect();
@@ -495,7 +494,7 @@ impl LineReader {
                 Some(Ok(bytes)) => self.buffer.extend_from_slice(&bytes),
                 Some(Err(error)) => {
                     return Err(LlmError::Protocol(if error.is_timeout() {
-                        "Ollama stopped answering".into()
+                        "the model server stopped answering".into()
                     } else {
                         error.to_string()
                     }));

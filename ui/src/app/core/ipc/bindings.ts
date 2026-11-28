@@ -59,10 +59,17 @@ export const commands = {
 	/**  Confirms or rejects an inferred relation and returns the updated schema. */
 	decideRelation: (key: string, decision: Decision, options?: InvokeOptions) => __TAURI_INVOKE<Schema_Serialize>("decide_relation", { key, decision }, options),
 	/**
-	 *  Whether Ollama runs and the configured model is installed. Never fails: an unreachable Ollama
-	 *  is a state the setup screen explains, not an error.
+	 *  Whether the model in use is ready. Never fails: an unreachable Ollama or a missing key is a
+	 *  state the setup screen explains, not an error.
 	 */
 	assistantStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("assistant_status", undefined, options),
+	/**
+	 *  Switches between the local model and a model API, saving the choice in `config.toml`.
+	 *  `api_key`, when given, replaces the saved key in the system keychain.
+	 */
+	saveModelSettings: (choice: ProviderChoice, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("save_model_settings", { choice, apiKey }, options),
+	/**  Removes the saved model API key from the system keychain. */
+	forgetApiKey: (options?: InvokeOptions) => __TAURI_INVOKE<AssistantStatus_Serialize>("forget_api_key", undefined, options),
 	/**
 	 *  Downloads the configured model through Ollama. The interface asks the user first; cancelling
 	 *  the assistant also stops the download.
@@ -105,6 +112,33 @@ notes: string[]; attempts: number } |
  */
 { kind: "failed"; sql: string | null; plan: string; problems: string[]; attempts: number };
 
+/**  A model reached over the network with an API key, such as Groq. */
+export type ApiLlm = ApiLlm_Serialize | ApiLlm_Deserialize;
+
+/**  A model reached over the network with an API key, such as Groq. */
+export type ApiLlm_Deserialize = {
+	/**  Base URL of the OpenAI-compatible API, the part before `/chat/completions`. */
+	url?: ApiUrl,
+	model?: ModelName,
+	/**  Prompt plus reply the model accepts; the remote server enforces its own limit too. */
+	context_tokens?: ContextTokens,
+};
+
+/**  A model reached over the network with an API key, such as Groq. */
+export type ApiLlm_Serialize = {
+	/**  Base URL of the OpenAI-compatible API, the part before `/chat/completions`. */
+	url: ApiUrl,
+	model: ModelName,
+	/**  Prompt plus reply the model accepts; the remote server enforces its own limit too. */
+	context_tokens: ContextTokens,
+};
+
+/**
+ *  Where a model API lives. `https://` only, so the key never travels in clear; plain `http://`
+ *  is accepted for this computer, where servers such as LM Studio or llama.cpp listen.
+ */
+export type ApiUrl = string;
+
 export type AppInfo = {
 	version: string,
 	paths: AppPaths,
@@ -120,29 +154,41 @@ export type AppPaths = {
 export type AssistantStatus = AssistantStatus_Serialize | AssistantStatus_Deserialize;
 
 export type AssistantStatus_Deserialize = {
+	provider: ProviderKind,
 	url: string,
 	model: string,
-	/**  False when the configured endpoint is another machine: it then receives the schema. */
+	/**  False when the model runs on another machine: it then receives the schema. */
 	local: boolean,
-	/**  Ollama's version when it answered. */
+	/**  Ollama's version when it answered; always `None` for a model API. */
 	version?: string | null,
-	/**  Why Ollama could not be reached, for the setup screen. */
+	/**  Why the model cannot be used now, for the setup screen. */
 	error?: string | null,
 	models: LocalModel_Deserialize[],
 	model_installed: boolean,
+	/**  The model API settings, shown in the panel even while the local model is in use. */
+	api_url: string,
+	api_model: string,
+	/**  Whether a key for the model API is saved; the key itself never leaves the backend. */
+	key_set: boolean,
 };
 
 export type AssistantStatus_Serialize = {
+	provider: ProviderKind,
 	url: string,
 	model: string,
-	/**  False when the configured endpoint is another machine: it then receives the schema. */
+	/**  False when the model runs on another machine: it then receives the schema. */
 	local: boolean,
-	/**  Ollama's version when it answered. */
+	/**  Ollama's version when it answered; always `None` for a model API. */
 	version: string | null,
-	/**  Why Ollama could not be reached, for the setup screen. */
+	/**  Why the model cannot be used now, for the setup screen. */
 	error: string | null,
 	models: LocalModel_Serialize[],
 	model_installed: boolean,
+	/**  The model API settings, shown in the panel even while the local model is in use. */
+	api_url: string,
+	api_model: string,
+	/**  Whether a key for the model API is saved; the key itself never leaves the backend. */
+	key_set: boolean,
 };
 
 /**  One value. Serialised untagged: `null`, `true`, `1.5` or `"text"`. */
@@ -413,11 +459,22 @@ export type Limits_Serialize = {
 	explain_cost_threshold: ExplainCostThreshold_Serialize,
 };
 
-/**  The local model that writes SQL. Only Ollama for now: nothing leaves the computer. */
+/**
+ *  The model that writes SQL: Ollama on this computer by default, or a model API the user turns
+ *  on with a key. Either way it receives the schema and the user's notes, never values read from
+ *  the database.
+ */
 export type Llm = Llm_Serialize | Llm_Deserialize;
 
-/**  The local model that writes SQL. Only Ollama for now: nothing leaves the computer. */
+/**
+ *  The model that writes SQL: Ollama on this computer by default, or a model API the user turns
+ *  on with a key. Either way it receives the schema and the user's notes, never values read from
+ *  the database.
+ */
 export type Llm_Deserialize = {
+	provider?: ProviderKind,
+	/**  The remote model, used when `provider` is `api`. */
+	api?: ApiLlm_Deserialize,
 	url?: HttpUrl,
 	model?: ModelName,
 	/**  Empty means the same model as `model`. */
@@ -449,8 +506,15 @@ export type Llm_Deserialize = {
 	candidates?: number,
 };
 
-/**  The local model that writes SQL. Only Ollama for now: nothing leaves the computer. */
+/**
+ *  The model that writes SQL: Ollama on this computer by default, or a model API the user turns
+ *  on with a key. Either way it receives the schema and the user's notes, never values read from
+ *  the database.
+ */
 export type Llm_Serialize = {
+	provider: ProviderKind,
+	/**  The remote model, used when `provider` is `api`. */
+	api: ApiLlm_Serialize,
 	url: HttpUrl,
 	model: ModelName,
 	/**  Empty means the same model as `model`. */
@@ -599,6 +663,19 @@ export type Privacy_Serialize = {
 	/**  Zero is valid: the model then sees column names and types but no values. */
 	max_result_rows_to_model: number,
 };
+
+/**  The model choice made in the interface, written into `config.toml`. */
+export type ProviderChoice = {
+	provider: ProviderKind,
+	api_url: string,
+	api_model: string,
+};
+
+export type ProviderKind = 
+/**  Ollama, at `llm.url`. */
+"local" | 
+/**  A server speaking the `OpenAI` chat completions protocol, at `llm.api.url`. */
+"api";
 
 /**  One step of a model download. */
 export type PullProgress = PullProgress_Serialize | PullProgress_Deserialize;

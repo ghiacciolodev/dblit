@@ -27,9 +27,13 @@ enum Command {
         /// The database file.
         file: PathBuf,
         question: String,
-        /// Ollama model to use instead of `llm.model`.
+        /// Model to use instead of the configured one (`llm.model` or `llm.api.model`).
         #[arg(long)]
         model: Option<String>,
+        /// Ollama on this computer, or the model API with the key from the keychain or
+        /// `DBLIT_API_KEY`, instead of `llm.provider`.
+        #[arg(long, value_enum)]
+        provider: Option<ProviderArg>,
         /// Print the messages the model would receive and stop, without calling it.
         #[arg(long)]
         dry_run: bool,
@@ -44,9 +48,13 @@ enum Command {
         /// The question set.
         #[arg(long, default_value = "evals/shop.toml")]
         dataset: PathBuf,
-        /// Ollama model to use instead of `llm.model`.
+        /// Model to use instead of the configured one (`llm.model` or `llm.api.model`).
         #[arg(long)]
         model: Option<String>,
+        /// Ollama on this computer, or the model API with the key from the keychain or
+        /// `DBLIT_API_KEY`, instead of `llm.provider`.
+        #[arg(long, value_enum)]
+        provider: Option<ProviderArg>,
         /// Run only the first N questions, for a quick estimate of the duration.
         #[arg(long)]
         limit: Option<usize>,
@@ -122,10 +130,12 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             file,
             question,
             model,
+            provider,
             dry_run,
             notes,
         } => {
-            let loaded = config::load(&paths.config_file);
+            let mut loaded = config::load(&paths.config_file);
+            apply_provider(&mut loaded.config, *provider);
             for warning in &loaded.warnings {
                 eprintln!("warning: {warning}");
             }
@@ -148,6 +158,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             file,
             dataset,
             model,
+            provider,
             limit,
             only,
             repairs,
@@ -158,7 +169,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             no_notes,
             out,
         } => {
-            let loaded = config::load(&paths.config_file);
+            let mut loaded = config::load(&paths.config_file);
+            apply_provider(&mut loaded.config, *provider);
             let options = eval::Options {
                 file: file.clone(),
                 dataset: dataset.clone(),
@@ -176,5 +188,20 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             tokio::runtime::Runtime::new()?.block_on(eval::run(&loaded.config, &options))?;
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum ProviderArg {
+    Local,
+    Api,
+}
+
+fn apply_provider(config: &mut config::Config, provider: Option<ProviderArg>) {
+    if let Some(provider) = provider {
+        config.llm.provider = match provider {
+            ProviderArg::Local => config::ProviderKind::Local,
+            ProviderArg::Api => config::ProviderKind::Api,
+        };
     }
 }

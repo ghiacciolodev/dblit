@@ -208,8 +208,11 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
 #[specta::specta]
 #[allow(clippy::needless_pass_by_value)] // Tauri hands state over by value.
 pub fn get_config(state: State<'_, AppState>) -> ConfigSnapshot {
+    let mut config = state.config.config.clone();
+    // The model can be switched while the app runs; the rest is read once at startup.
+    config.llm = state.active_model().0;
     ConfigSnapshot {
-        config: state.config.config.clone(),
+        config,
         warnings: state.config.warnings.clone(),
     }
 }

@@ -1,13 +1,18 @@
-//! Talking to a language model. Only Ollama for now; the [`Provider`] trait keeps the assistant
-//! independent of it, and lets tests answer with scripted replies.
+//! Talking to a language model: Ollama on this computer, or a model API that speaks the `OpenAI`
+//! protocol. The [`Provider`] trait keeps the assistant independent of both, and lets tests answer
+//! with scripted replies.
 
+pub mod api;
 pub mod ollama;
 
 use std::future::Future;
+use std::time::Duration;
 
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
+pub use api::{ApiModel, ApiSettings};
+pub(crate) use ollama::LineReader;
 pub use ollama::{LocalModel, Ollama, OllamaSettings, PullProgress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -58,19 +63,23 @@ pub struct Generated {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LlmError {
-    #[error("Ollama is not reachable at {url}: {reason}")]
+    #[error("the model server at {url} is not reachable: {reason}")]
     Unreachable { url: String, reason: String },
-    #[error("the model {0} is not installed in Ollama")]
+    #[error("the model {0} is not available on the model server")]
     ModelMissing(String),
+    #[error("the API key was refused: {0}")]
+    KeyRefused(String),
+    #[error("no API key is set for the model API")]
+    KeyMissing,
     #[error(
         "the prompt is too long for the context window: about {estimated} tokens, limit {limit}"
     )]
     ContextTooLong { estimated: u32, limit: u32 },
     #[error("the model stopped before finishing its reply (output limit reached)")]
     OutputTruncated,
-    #[error("Ollama answered with an error: {0}")]
+    #[error("the model server answered with an error: {0}")]
     Server(String),
-    #[error("unexpected reply from Ollama: {0}")]
+    #[error("unexpected reply from the model server: {0}")]
     Protocol(String),
     #[error("cancelled")]
     Cancelled,
@@ -92,6 +101,117 @@ pub trait Provider: Send + Sync {
         on_progress: &(dyn Fn(u32) + Send + Sync),
         cancel: &CancellationToken,
     ) -> impl Future<Output = Result<Generated, LlmError>> + Send;
+}
+
+/// The model the assistant uses, as chosen in the settings.
+#[derive(Debug)]
+pub enum Model {
+    Local(Ollama),
+    Api(ApiModel),
+}
+
+impl Model {
+    #[must_use]
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Local(model) => model.url(),
+            Self::Api(model) => model.url(),
+        }
+    }
+
+    /// Whether the model runs on this computer.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        match self {
+            Self::Local(model) => model.is_local(),
+            Self::Api(model) => model.is_local(),
+        }
+    }
+}
+
+impl Provider for Model {
+    fn model(&self) -> &str {
+        match self {
+            Self::Local(model) => model.model(),
+            Self::Api(model) => model.model(),
+        }
+    }
+
+    fn context_tokens(&self) -> u32 {
+        match self {
+            Self::Local(model) => model.context_tokens(),
+            Self::Api(model) => model.context_tokens(),
+        }
+    }
+
+    async fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_progress: &(dyn Fn(u32) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Generated, LlmError> {
+        match self {
+            Self::Local(model) => model.generate(request, on_progress, cancel).await,
+            Self::Api(model) => model.generate(request, on_progress, cancel).await,
+        }
+    }
+}
+
+impl Model {
+    /// The model `llm` chooses, with `model` in place of the configured name when given.
+    ///
+    /// # Errors
+    ///
+    /// Fails only if the HTTP client cannot be built.
+    pub fn from_config(
+        llm: &crate::config::Llm,
+        model: Option<&str>,
+        key: Option<secrecy::SecretString>,
+    ) -> Result<Self, LlmError> {
+        Ok(match llm.provider {
+            crate::config::ProviderKind::Local => Self::Local(Ollama::new(OllamaSettings {
+                url: llm.url.as_str().to_owned(),
+                model: model.unwrap_or(llm.model.as_str()).to_owned(),
+                context_tokens: llm.context_tokens.get(),
+                keep_alive_minutes: llm.keep_alive_minutes,
+                use_gpu: llm.use_gpu,
+                threads: llm.threads,
+            })?),
+            crate::config::ProviderKind::Api => Self::Api(ApiModel::new(ApiSettings {
+                url: llm.api.url.as_str().to_owned(),
+                model: model.unwrap_or(llm.api.model.as_str()).to_owned(),
+                context_tokens: llm.api.context_tokens.get(),
+                key,
+            })?),
+        })
+    }
+
+    /// Whether values read from the database may go into the prompt. Never for a model API:
+    /// it gets the schema and the notes only. A local model follows the user's policy.
+    #[must_use]
+    pub fn may_see_values(&self, policy: crate::config::SampleRowsPolicy) -> bool {
+        use crate::config::SampleRowsPolicy;
+        match self {
+            Self::Api(_) => false,
+            Self::Local(ollama) => match policy {
+                SampleRowsPolicy::Always => true,
+                SampleRowsPolicy::Ask => ollama.is_local(),
+                SampleRowsPolicy::Never => false,
+            },
+        }
+    }
+}
+
+/// The HTTP client both providers use. TLS goes through rustls with the ring provider, the one
+/// sqlx already brings, and the operating system's certificate verifier.
+pub(crate) fn http_client(connect: Duration, read: Duration) -> Result<reqwest::Client, LlmError> {
+    // Installing twice is harmless: the second call only reports that one is in place.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .read_timeout(read)
+        .build()
+        .map_err(|e| LlmError::Protocol(e.to_string()))
 }
 
 /// A conservative token estimate: about three characters per token for English, Italian and

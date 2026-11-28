@@ -6,6 +6,7 @@ import {
   Answer,
   AssistantStatus,
   Note,
+  ProviderChoice,
   PullProgress,
   Step,
   errorCode,
@@ -63,6 +64,27 @@ export class AssistantStore {
       this.error.set(errorMessage(error));
     } finally {
       this.checking.set(false);
+    }
+  }
+
+  /** Switches the model and saves the choice; `apiKey` replaces the saved key when given. */
+  async saveModel(choice: ProviderChoice, apiKey: string | null): Promise<boolean> {
+    this.error.set(null);
+    try {
+      this.status.set(await this.commands.saveModelSettings(choice, apiKey));
+      return true;
+    } catch (error) {
+      this.error.set(errorMessage(error));
+      return false;
+    }
+  }
+
+  async forgetKey(): Promise<void> {
+    this.error.set(null);
+    try {
+      this.status.set(await this.commands.forgetApiKey());
+    } catch (error) {
+      this.error.set(errorMessage(error));
     }
   }
 

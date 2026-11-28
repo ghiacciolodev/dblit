@@ -25,6 +25,16 @@
   font-size: 0.8125rem;
 }
 
+.model-settings {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.model-settings summary {
+  cursor: pointer;
+  margin-bottom: 0.25rem;
+}
+
 .setup {
   display: grid;
   gap: 0.5rem;

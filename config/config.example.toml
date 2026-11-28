@@ -13,8 +13,10 @@ version = 1
 language = "system"          # system | it | en
 theme = "system"             # system | light | dark
 
-# The model runs locally with Ollama (https://ollama.com): nothing leaves this computer.
+# The model runs locally with Ollama (https://ollama.com) unless provider = "api".
+# Either way it receives the schema and your notes, never values read from the database.
 [llm]
+provider = "local"           # local | api (OpenAI-compatible server, key in the system keychain)
 url = "http://127.0.0.1:11434"
 model = "qwen3:4b"           # any model installed in Ollama
 describe_model = ""          # empty means the same model
@@ -26,6 +28,12 @@ use_gpu = false              # true lets Ollama use the graphics card too
 threads = 0                  # processor threads for the model; 0 = Ollama decides
 reply_format = "auto"        # auto | json | sql; auto = sql for models with "sql" in the name
 candidates = 1               # plain-SQL models: queries per question, the most agreed result wins
+
+# Used when provider = "api". The key is set in the app, or in DBLIT_API_KEY; never in this file.
+[llm.api]
+url = "https://api.groq.com/openai/v1" # https://, or http:// on localhost
+model = "openai/gpt-oss-120b"
+context_tokens = 131072
 
 [limits]
 max_rows = 1000              # rows returned to the UI per query

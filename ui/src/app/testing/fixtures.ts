@@ -25,6 +25,12 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
       version: 1,
       general: { language: 'system', theme: 'dark' },
       llm: {
+        provider: 'local',
+        api: {
+          url: 'https://api.groq.com/openai/v1',
+          model: 'openai/gpt-oss-120b',
+          context_tokens: 131072,
+        },
         url: 'http://127.0.0.1:11434',
         model: 'qwen3:4b',
         describe_model: '',
@@ -188,6 +194,10 @@ export const result: QueryResult = {
 };
 
 export const assistantReady: AssistantStatus = {
+  provider: 'local',
+  api_url: 'https://api.groq.com/openai/v1',
+  api_model: 'openai/gpt-oss-120b',
+  key_set: false,
   url: 'http://127.0.0.1:11434',
   model: 'qwen3:4b',
   local: true,
@@ -229,6 +239,13 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     pickCertificate: async () => null,
     assistantStatus: async () => assistantReady,
     pullModel: async () => null,
+    saveModelSettings: async (choice) => ({
+      ...assistantReady,
+      provider: choice.provider,
+      api_url: choice.api_url,
+      api_model: choice.api_model,
+    }),
+    forgetApiKey: async () => assistantReady,
     askAssistant: async () => ({
       kind: 'query',
       sql: 'SELECT id, name FROM customers',

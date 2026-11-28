@@ -22,6 +22,8 @@ export type {
   LocalModel_Serialize as LocalModel,
   Note_Serialize as Note,
   OpenedDatabase_Serialize as OpenedDatabase,
+  ProviderChoice,
+  ProviderKind,
   PullProgress_Serialize as PullProgress,
   QueryFootprint_Serialize as QueryFootprint,
   QueryResult,

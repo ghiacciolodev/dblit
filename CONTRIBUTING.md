@@ -30,6 +30,13 @@ The assistant runs a local model through [Ollama](https://ollama.com). Install i
 `ollama pull qwen3:4b` (about 2.5 GB, around 4 GB of RAM while loaded). By default the model runs
 on the processor only (`llm.use_gpu = false`); `llm.threads` lowers the load further.
 
+A model API with a key can be used instead: `llm.provider = "api"` and `[llm.api]` in the
+configuration, or the Model section of the assistant panel. Any server speaking the OpenAI chat
+completions protocol works; the default is Groq with `openai/gpt-oss-120b`, free for testing. The
+key lives in the system keychain, or in `DBLIT_API_KEY` for the command line. Such a model gets
+the schema, the notes and the question, never values read from the database. `--provider api`
+on `ask` and `eval` runs the same questions against it.
+
 - `cargo run -p dblit-cli -- ask samples/shop.sqlite "Quanti clienti ci sono?"`: one question, with
   every step printed. `DBLIT_SHOW_PROMPT=1` also prints what the model receives, and `--dry-run`
   prints only that, without calling the model: the way to work on the prompt without load on

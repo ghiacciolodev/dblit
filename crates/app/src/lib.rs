@@ -10,9 +10,9 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use dblit_core::config::{self, LoadedConfig};
-use dblit_core::llm::{Ollama, OllamaSettings};
+use dblit_core::llm::Model;
 use dblit_core::paths::{AppPaths, PathsError};
-use dblit_core::secrets::{KeychainStore, SecretStore};
+use dblit_core::secrets::{self, KeychainStore, SecretStore};
 use dblit_core::store::Store;
 use tauri_specta::collect_commands;
 use tokio::sync::RwLock;
@@ -30,13 +30,40 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     /// The open database, if any. Replacing it drops the previous connections.
     pub session: RwLock<Option<Arc<Session>>>,
-    /// The local model server, configured once at startup.
-    pub ollama: Ollama,
+    /// The model the assistant uses, replaced when the user switches it in the panel.
+    pub llm: std::sync::RwLock<ActiveModel>,
     /// The query running now, so a new run or a cancel can stop it.
     running: RunSlot,
     /// The assistant question or model download running now.
     assistant: RunSlot,
     run_ids: AtomicU64,
+}
+
+/// The model in use and the settings it was built from.
+pub struct ActiveModel {
+    pub settings: config::Llm,
+    pub model: Arc<Model>,
+}
+
+impl AppState {
+    /// The model in use now; a question keeps its model even if the user switches meanwhile.
+    pub(crate) fn active_model(&self) -> (config::Llm, Arc<Model>) {
+        let active = self
+            .llm
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (active.settings.clone(), Arc::clone(&active.model))
+    }
+
+    pub(crate) fn set_active_model(&self, settings: config::Llm, model: Model) {
+        *self
+            .llm
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ActiveModel {
+            settings,
+            model: Arc::new(model),
+        };
+    }
 }
 
 /// A cancellable task, tagged with an id so only its own finish clears the slot.
@@ -88,6 +115,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::reset_layout,
         commands::decide_relation,
         assistant::assistant_status,
+        assistant::save_model_settings,
+        assistant::forget_api_key,
         assistant::pull_model,
         assistant::ask_assistant,
         assistant::cancel_assistant,
@@ -141,15 +170,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             .ok()
     });
 
-    let llm = &loaded.config.llm;
-    let ollama = Ollama::new(OllamaSettings {
-        url: llm.url.as_str().to_owned(),
-        model: llm.model.as_str().to_owned(),
-        context_tokens: llm.context_tokens.get(),
-        keep_alive_minutes: llm.keep_alive_minutes,
-        use_gpu: llm.use_gpu,
-        threads: llm.threads,
-    })?;
+    let llm = loaded.config.llm.clone();
+    // The keychain is read only when the key is needed: on some systems reading it asks the user.
+    let key = (llm.provider == config::ProviderKind::Api)
+        .then(|| secrets::api_key(&KeychainStore))
+        .flatten();
+    let model = Model::from_config(&llm, None, key)?;
 
     let builder = specta_builder();
     tauri::Builder::default()
@@ -160,7 +186,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             store,
             secrets: Arc::new(KeychainStore),
             session: RwLock::new(session),
-            ollama,
+            llm: std::sync::RwLock::new(ActiveModel {
+                settings: llm,
+                model: Arc::new(model),
+            }),
             running: Mutex::new(None),
             assistant: Mutex::new(None),
             run_ids: AtomicU64::new(0),

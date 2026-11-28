@@ -2,6 +2,7 @@
 
 mod assistant;
 mod commands;
+mod export;
 mod logging;
 mod session;
 
@@ -106,6 +107,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::open_connection,
         commands::pick_certificate,
         commands::save_csv,
+        export::save_export,
         commands::close_database,
         commands::analyze_query,
         commands::format_query,

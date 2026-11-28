@@ -45,6 +45,11 @@ export const commands = {
 	 *  text from the rows it shows; it never chooses the path. `Ok(false)` when the user cancels.
 	 */
 	saveCsv: (contents: string, fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("save_csv", { contents, fileName }, options),
+	/**
+	 *  Saves `contents` where the user picks, starting from `file_name`, whose extension must be one
+	 *  of the diagram formats. `Ok(false)` when the user cancels.
+	 */
+	saveExport: (contents: number[], fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("save_export", { contents, fileName }, options),
 	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
 	/**
 	 *  Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is

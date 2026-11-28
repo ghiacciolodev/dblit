@@ -12,8 +12,10 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { ColumnRole, Decision, Relation, Schema, Table } from '../../core/ipc/types';
+import { COMMANDS } from '../../core/ipc/commands';
+import { ColumnRole, Decision, Relation, Schema, Table, errorMessage } from '../../core/ipc/types';
 import { Point, SessionStore } from '../../core/session.store';
+import { svgToPng, toDrawio, toMermaid, toSvg } from './diagram-export';
 import { Rect, bounds, center, intersects, pathData, route } from './geometry';
 import { LAYOUT_ENGINE } from './layout-engine';
 import { BOX, LayoutResult, edgeId, layoutRequest, tableSize } from './layout.model';
@@ -516,6 +518,38 @@ export class SchemaDiagram {
     this.session.focusDepth.set(depth);
     // The visible set changed; frame what is left.
     queueMicrotask(() => this.fit());
+  }
+
+  /** What the last export did, for a moment next to the buttons. */
+  protected readonly exportMessage = signal<string | null>(null);
+  private readonly commands = inject(COMMANDS);
+
+  /** The whole schema, every table where it is now, saved where the user picks. */
+  protected async exportAs(format: 'png' | 'mermaid' | 'drawio'): Promise<void> {
+    const schema = this.session.schema();
+    if (!schema) {
+      return;
+    }
+    const boxes = this.boxes();
+    const base = (this.session.database()?.name ?? 'schema').replace(/\.[^.]+$/, '');
+    try {
+      let bytes: Uint8Array;
+      let name: string;
+      if (format === 'png') {
+        const { svg, width, height } = toSvg(schema, boxes);
+        bytes = await svgToPng(svg, width, height);
+        name = `${base}.png`;
+      } else {
+        const text = format === 'mermaid' ? toMermaid(schema) : toDrawio(schema, boxes);
+        bytes = new TextEncoder().encode(text);
+        name = `${base}.${format === 'mermaid' ? 'mmd' : 'drawio'}`;
+      }
+      const saved = await this.commands.saveExport([...bytes], name);
+      this.exportMessage.set(saved ? $localize`:@@diagram.exported:Saved.` : null);
+    } catch (error) {
+      this.exportMessage.set(errorMessage(error));
+    }
+    setTimeout(() => this.exportMessage.set(null), 3000);
   }
 
   protected async resetLayout(): Promise<void> {

@@ -134,6 +134,23 @@
       Find
     </button>
     <button type="button" (click)="fit()" i18n="@@diagram.fit">Fit</button>
+    <span
+      class="export"
+      role="group"
+      aria-label="Export the diagram"
+      i18n-aria-label="@@diagram.export"
+    >
+      <button type="button" (click)="exportAs('png')" title="Export as PNG image">PNG</button>
+      <button type="button" (click)="exportAs('mermaid')" title="Export as Mermaid ER diagram">
+        Mermaid
+      </button>
+      <button type="button" (click)="exportAs('drawio')" title="Export as draw.io diagram">
+        draw.io
+      </button>
+    </span>
+    @if (exportMessage(); as message) {
+      <span class="muted" role="status">{{ message }}</span>
+    }
     @if (session.positions().size > 0) {
       <button type="button" (click)="resetLayout()" i18n="@@diagram.reset">Reset layout</button>
     }

@@ -241,6 +241,7 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     }),
     pickCertificate: async () => null,
     saveCsv: async () => true,
+    saveExport: async () => true,
     assistantStatus: async () => assistantReady,
     pullModel: async () => null,
     checkApi: async () => ['openai/gpt-oss-120b', 'llama-3.3-70b'],

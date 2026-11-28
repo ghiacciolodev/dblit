@@ -96,12 +96,20 @@ export const commands = {
 	 *  Answers a question about the open database. Steps arrive on `on_step` while it works; the
 	 *  final answer is the command's result. A new question cancels the one still running.
 	 */
-	askAssistant: (question: string, onStep: Channel<Step>, options?: InvokeOptions) => __TAURI_INVOKE<Answer_Serialize>("ask_assistant", { question, onStep }, options),
+	askAssistant: (question: string, previous: Previous | null, viewed: string[], onStep: Channel<Step>, options?: InvokeOptions) => __TAURI_INVOKE<Answer_Serialize>("ask_assistant", { question, previous, viewed, onStep }, options),
 	cancelAssistant: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_assistant", undefined, options),
 	/**  The user's notes on the open database's tables and columns. */
 	listNotes: (options?: InvokeOptions) => __TAURI_INVOKE<Note_Serialize[]>("list_notes", undefined, options),
 	/**  Saves a note on a table or one of its columns; empty text removes it. Returns every note. */
 	saveNote: (note: Note_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Note_Serialize[]>("save_note", { note }, options),
+	/**
+	 *  Has the model describe the open database's tables, in the background: one call per table,
+	 *  only for tables never described or changed since, unless `again`. Each table is saved as
+	 *  soon as it is done, so stopping keeps what was written. Returns the saved descriptions.
+	 */
+	describeTables: (again: boolean, onProgress: Channel<DescribeProgress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<Description_Serialize[]>("describe_tables", { again, onProgress }, options),
+	/**  The descriptions saved for the open database. */
+	listDescriptions: (options?: InvokeOptions) => __TAURI_INVOKE<Description_Serialize[]>("list_descriptions", undefined, options),
 };
 
 /* Types */
@@ -385,6 +393,48 @@ export type ContextTokens = number;
 export type DbKind = "sqlite" | "duckdb" | "postgres" | "mysql";
 
 export type Decision = "confirmed" | "rejected";
+
+/**  Where describing the tables has got to, for the progress bar. */
+export type DescribeProgress = DescribeProgress_Serialize | DescribeProgress_Deserialize;
+
+/**  Where describing the tables has got to, for the progress bar. */
+export type DescribeProgress_Deserialize = {
+	done: number,
+	total: number,
+	/**  The table being described now; `None` once all are done. */
+	table?: string | null,
+};
+
+/**  Where describing the tables has got to, for the progress bar. */
+export type DescribeProgress_Serialize = {
+	done: number,
+	total: number,
+	/**  The table being described now; `None` once all are done. */
+	table: string | null,
+};
+
+/**  A description a model wrote about a table, or about one of its columns. */
+export type Description = Description_Serialize | Description_Deserialize;
+
+/**  A description a model wrote about a table, or about one of its columns. */
+export type Description_Deserialize = {
+	table_id: string,
+	/**  `None` for the whole table. */
+	column?: string | null,
+	text: string,
+	/**  The table's fingerprint when it was described. */
+	fingerprint: string,
+};
+
+/**  A description a model wrote about a table, or about one of its columns. */
+export type Description_Serialize = {
+	table_id: string,
+	/**  `None` for the whole table. */
+	column: string | null,
+	text: string,
+	/**  The table's fingerprint when it was described. */
+	fingerprint: string,
+};
 
 export type Diagnostic = Diagnostic_Serialize | Diagnostic_Deserialize;
 
@@ -705,6 +755,12 @@ export type OpenedDatabase_Serialize = {
 export type PasswordInput = string;
 
 export type PositiveCost = number | null;
+
+/**  An earlier question and the query that answered it. */
+export type Previous = {
+	question: string,
+	sql: string,
+};
 
 export type Privacy = Privacy_Serialize | Privacy_Deserialize;
 

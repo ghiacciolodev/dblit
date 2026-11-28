@@ -28,8 +28,7 @@ import { SessionStore } from '../../core/session.store';
           rows="2"
           [value]="assistant.note(table.id, null)"
           (change)="save(table.id, null, $event)"
-          placeholder="What one row is, which rows count"
-          i18n-placeholder="@@notes.tablePlaceholder"
+          [placeholder]="assistant.description(table.id, null) || tablePlaceholder"
         ></textarea>
       </label>
       @for (column of table.columns; track column.name) {
@@ -41,8 +40,12 @@ import { SessionStore } from '../../core/session.store';
             type="text"
             [value]="assistant.note(table.id, column.name)"
             (change)="save(table.id, column.name, $event)"
-            placeholder="e.g. 1 = new, 2 = paid, 4 = cancelled"
-            i18n-placeholder="@@notes.columnPlaceholder"
+            [placeholder]="assistant.description(table.id, column.name) || columnPlaceholder"
+            [title]="
+              assistant.description(table.id, column.name)
+                ? describedTitle + assistant.description(table.id, column.name)
+                : ''
+            "
           />
         </label>
       }
@@ -78,6 +81,10 @@ export class NotesEditor {
     (this.session.schema()?.tables ?? []).filter((t) => t.kind === 'table'),
   );
   protected readonly picked = signal<string | null>(null);
+  protected readonly tablePlaceholder = $localize`:@@notes.tablePlaceholder:What one row is, which rows count`;
+  protected readonly columnPlaceholder = $localize`:@@notes.columnPlaceholder:e.g. 1 = new, 2 = paid, 4 = cancelled`;
+  /** A grey text in an empty field is what the model wrote; a note replaces it. */
+  protected readonly describedTitle = $localize`:@@notes.described:Written by the model, used until you write a note: `;
   /** The picked table, or the first one: there is always something to edit. */
   protected readonly tableId = computed(() => this.picked() ?? this.tables()[0]?.id ?? '');
   protected readonly table = computed(() => this.tables().find((t) => t.id === this.tableId()));

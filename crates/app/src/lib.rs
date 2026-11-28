@@ -127,6 +127,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         assistant::cancel_assistant,
         assistant::list_notes,
         assistant::save_note,
+        assistant::describe_tables,
+        assistant::list_descriptions,
     ])
 }
 

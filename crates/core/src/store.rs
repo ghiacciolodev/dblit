@@ -77,6 +77,18 @@ pub struct Note {
     pub text: String,
 }
 
+/// A description a model wrote about a table, or about one of its columns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Description {
+    pub table_id: String,
+    /// `None` for the whole table.
+    pub column: Option<String>,
+    pub text: String,
+    /// The table's fingerprint when it was described.
+    pub fingerprint: String,
+}
+
 /// What happened when a query ran, for the history.
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -399,6 +411,121 @@ impl Store {
         Ok(())
     }
 
+    /// The descriptions a model wrote for the tables of `source`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be read.
+    pub async fn descriptions(&self, source: &str) -> Result<Vec<Description>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT table_id, column_name, text, fingerprint FROM descriptions WHERE source = ?
+             ORDER BY table_id, column_name",
+        )
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let column: String = row.try_get(1)?;
+                Ok(Description {
+                    table_id: row.try_get(0)?,
+                    column: (!column.is_empty()).then_some(column),
+                    text: row.try_get(2)?,
+                    fingerprint: row.try_get(3)?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(StoreError)
+    }
+
+    /// Replaces every description of one table with `entries`, as (column, text).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be written.
+    pub async fn save_descriptions(
+        &self,
+        source: &str,
+        table_id: &str,
+        fingerprint: &str,
+        model: &str,
+        entries: &[(Option<String>, String)],
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM descriptions WHERE source = ? AND table_id = ?")
+            .bind(source)
+            .bind(table_id)
+            .execute(&mut *tx)
+            .await?;
+        let now = now_ms();
+        for (column, text) in entries {
+            sqlx::query(
+                "INSERT OR REPLACE INTO descriptions
+                 (source, table_id, column_name, text, fingerprint, model, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(source)
+            .bind(table_id)
+            .bind(column.as_deref().unwrap_or(""))
+            .bind(text)
+            .bind(fingerprint)
+            .bind(model)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The column values saved for `source`, if they were read for this schema `fingerprint`
+    /// less than `max_age_ms` ago.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be read.
+    pub async fn cached_values(
+        &self,
+        source: &str,
+        fingerprint: &str,
+        max_age_ms: i64,
+    ) -> Result<Option<String>, StoreError> {
+        let row = sqlx::query(
+            "SELECT facts FROM column_values
+             WHERE source = ? AND fingerprint = ? AND gathered_at >= ?",
+        )
+        .bind(source)
+        .bind(fingerprint)
+        .bind(now_ms().saturating_sub(max_age_ms))
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| r.try_get(0)).transpose()?)
+    }
+
+    /// Saves the column values read for `source`, replacing older ones.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the app database cannot be written.
+    pub async fn save_values(
+        &self,
+        source: &str,
+        fingerprint: &str,
+        facts: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT OR REPLACE INTO column_values (source, fingerprint, facts, gathered_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(source)
+        .bind(fingerprint)
+        .bind(facts)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// # Errors
     ///
     /// Fails when the database write fails.
@@ -557,6 +684,70 @@ fn ms_to_f64(value: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn descriptions_are_replaced_per_table() {
+        let store = Store::in_memory().await.unwrap();
+        let entries = vec![
+            (None, "un ordine".to_owned()),
+            (Some("stato".to_owned()), "codice".to_owned()),
+        ];
+        store
+            .save_descriptions("db", "ordini", "f1", "m", &entries)
+            .await
+            .unwrap();
+        store
+            .save_descriptions(
+                "db",
+                "clienti",
+                "f2",
+                "m",
+                &[(None, "un cliente".to_owned())],
+            )
+            .await
+            .unwrap();
+        store
+            .save_descriptions("db", "ordini", "f3", "m", &[(None, "nuovo".to_owned())])
+            .await
+            .unwrap();
+
+        let saved = store.descriptions("db").await.unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[1].table_id, "ordini");
+        assert_eq!(saved[1].text, "nuovo");
+        assert_eq!(saved[1].fingerprint, "f3");
+        assert_eq!(store.descriptions("other").await.unwrap(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn values_are_reused_only_for_the_same_schema_and_while_fresh() {
+        let store = Store::in_memory().await.unwrap();
+        store.save_values("db", "schema-1", "{}").await.unwrap();
+
+        let hour = 3_600_000;
+        assert_eq!(
+            store
+                .cached_values("db", "schema-1", hour)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("{}")
+        );
+        assert!(
+            store
+                .cached_values("db", "schema-2", hour)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .cached_values("db", "schema-1", -hour)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[tokio::test]
     async fn notes_are_saved_replaced_and_deleted() {

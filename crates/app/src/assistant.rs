@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
+use dblit_core::assistant::describe;
 use dblit_core::assistant::prompt::ReplyFormat;
-use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
+use dblit_core::assistant::{self, Answer, AssistError, Previous, Settings, Step};
 use dblit_core::config::{self, ApiPreset, ApiService, ProviderChoice, ProviderKind};
 use dblit_core::llm::{LlmError, LocalModel, Model, Provider, PullProgress};
 use dblit_core::secrets;
-use dblit_core::store::{Note, Outcome};
+use dblit_core::store::{Description, Note, Outcome};
 use secrecy::SecretString;
 use serde::Serialize;
 use tauri::State;
@@ -19,6 +20,10 @@ use crate::commands::{CommandError, ErrorCode, current, remember};
 
 /// Long enough for any question a person types; a paste of a whole document is not one.
 const MAX_QUESTION_LEN: usize = 4000;
+/// The previous answer's query; an assistant query is a few hundred characters.
+const MAX_PREVIOUS_SQL: usize = 20_000;
+/// Tables in view sent with a question: the selected one, rarely more.
+const MAX_VIEWED: usize = 50;
 /// API keys are a few dozen to a couple of hundred characters.
 const MAX_KEY_LEN: usize = 1024;
 
@@ -272,10 +277,15 @@ pub async fn pull_model(
 #[specta::specta]
 pub async fn ask_assistant(
     question: String,
+    previous: Option<Previous>,
+    viewed: Vec<String>,
     on_step: Channel<Step>,
     state: State<'_, AppState>,
 ) -> Result<Answer, CommandError> {
-    if question.len() > MAX_QUESTION_LEN {
+    let too_long = previous
+        .as_ref()
+        .is_some_and(|p| p.question.len() > MAX_QUESTION_LEN || p.sql.len() > MAX_PREVIOUS_SQL);
+    if question.len() > MAX_QUESTION_LEN || too_long || viewed.len() > MAX_VIEWED {
         return Err(CommandError::new(
             ErrorCode::InvalidInput,
             "the question is too long",
@@ -295,6 +305,9 @@ pub async fn ask_assistant(
     if settings.reply_format == ReplyFormat::Sql {
         settings.candidates = llm.candidates.clamp(1, 7);
     }
+    // A question naming no table continues the previous one, or asks about the table in view.
+    settings.previous = previous;
+    settings.viewed = viewed;
 
     let (id, token) = state.start_assistant();
     let sink = move |step: Step| {
@@ -353,6 +366,96 @@ pub async fn ask_assistant(
 
 /// Notes are free text for the model to read; this is plenty for "1 = new, 2 = paid, ...".
 const MAX_NOTE_LEN: usize = 2000;
+
+/// Where describing the tables has got to, for the progress bar.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct DescribeProgress {
+    pub done: u32,
+    pub total: u32,
+    /// The table being described now; `None` once all are done.
+    pub table: Option<String>,
+}
+
+/// Has the model describe the open database's tables, in the background: one call per table,
+/// only for tables never described or changed since, unless `again`. Each table is saved as
+/// soon as it is done, so stopping keeps what was written. Returns the saved descriptions.
+#[tauri::command]
+#[specta::specta]
+pub async fn describe_tables(
+    again: bool,
+    on_progress: Channel<DescribeProgress>,
+    state: State<'_, AppState>,
+) -> Result<Vec<Description>, CommandError> {
+    let session = current(&state).await?;
+    let schema = session.schema()?;
+    let (_, model) = state.active_model();
+    let config = &state.config.config;
+    let (id, token) = state.start_assistant();
+    let outcome = async {
+        // The same rule as for questions: a model API never sees values from the data.
+        let allow_values = model.may_see_values(config.privacy.sample_rows_to_model);
+        let known = session
+            .facts(&state.store, allow_values, || {}, &token)
+            .await?;
+        let saved = state.store.descriptions(&session.source).await?;
+        let pending: Vec<_> = schema
+            .tables
+            .iter()
+            .filter(|table| {
+                again
+                    || !saved.iter().any(|d| {
+                        d.table_id == table.id && d.fingerprint == describe::fingerprint(table)
+                    })
+            })
+            .collect();
+        let total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
+        for (done, table) in (0u32..).zip(&pending) {
+            let _ = on_progress.send(DescribeProgress {
+                done,
+                total,
+                table: Some(table.name.clone()),
+            });
+            let description =
+                describe::describe_table(model.as_ref(), &schema, &known, table, &token).await?;
+            let mut entries: Vec<(Option<String>, String)> = Vec::new();
+            if let Some(text) = description.table {
+                entries.push((None, text));
+            }
+            entries.extend(description.columns.into_iter().map(|(c, t)| (Some(c), t)));
+            state
+                .store
+                .save_descriptions(
+                    &session.source,
+                    &table.id,
+                    &describe::fingerprint(table),
+                    model.model(),
+                    &entries,
+                )
+                .await?;
+        }
+        let _ = on_progress.send(DescribeProgress {
+            done: total,
+            total,
+            table: None,
+        });
+        Ok::<_, CommandError>(())
+    }
+    .await;
+    state.finish_assistant(id);
+    tracing::info!(ok = outcome.is_ok(), "tables described");
+    outcome?;
+    Ok(state.store.descriptions(&session.source).await?)
+}
+
+/// The descriptions saved for the open database.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_descriptions(
+    state: State<'_, AppState>,
+) -> Result<Vec<Description>, CommandError> {
+    let session = current(&state).await?;
+    Ok(state.store.descriptions(&session.source).await?)
+}
 
 /// The user's notes on the open database's tables and columns.
 #[tauri::command]

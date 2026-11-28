@@ -1,4 +1,5 @@
 mod ask;
+mod describe;
 mod eval;
 
 use std::path::PathBuf;
@@ -46,6 +47,27 @@ enum Command {
         #[arg(long)]
         notes: Option<PathBuf>,
     },
+    /// Have the model describe every table of a SQLite or DuckDB file, as the app does in the
+    /// background, and write the descriptions as a notes file.
+    Describe {
+        /// The database file.
+        file: PathBuf,
+        /// Where to write the descriptions.
+        #[arg(long)]
+        out: PathBuf,
+        /// Model to use instead of the configured one (`llm.model` or `llm.api.model`).
+        #[arg(long)]
+        model: Option<String>,
+        /// Ollama on this computer, or the model API, instead of `llm.provider`.
+        #[arg(long, value_enum)]
+        provider: Option<ProviderArg>,
+        /// Model API service instead of `llm.api.service`; implies `--provider api`.
+        #[arg(long, value_parser = parse_service)]
+        service: Option<config::ApiService>,
+        /// Notes the model reads while describing, as the app gives it the user's notes.
+        #[arg(long)]
+        notes: Option<PathBuf>,
+    },
     /// Run the question set against the assistant and report how often it is right.
     Eval {
         /// The database file the questions are about, such as samples/shop.sqlite.
@@ -90,6 +112,9 @@ enum Command {
         /// Run without any notes, to measure what they add.
         #[arg(long)]
         no_notes: bool,
+        /// Descriptions written by `dblit-cli describe`, shown where there is no note.
+        #[arg(long)]
+        descriptions: Option<PathBuf>,
         /// Write every answer, timing and table choice to this JSON file.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -165,6 +190,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
                 ExitCode::from(3)
             })
         }
+        command @ Command::Describe { .. } => run_describe(&paths, command),
         Command::Eval {
             file,
             dataset,
@@ -179,6 +205,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             native_prompt,
             notes,
             no_notes,
+            descriptions,
             out,
         } => {
             let mut loaded = config::load(&paths.config_file);
@@ -195,6 +222,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
                 native_prompt: *native_prompt,
                 notes: notes.clone(),
                 no_notes: *no_notes,
+                descriptions: descriptions.clone(),
                 out: out.clone(),
             };
             tokio::runtime::Runtime::new()?.block_on(eval::run(&loaded.config, &options))?;
@@ -242,4 +270,28 @@ fn parse_service(value: &str) -> Result<config::ApiService, String> {
         .into_iter()
         .find(|s| s.id() == value)
         .ok_or_else(|| format!("unknown service {value}"))
+}
+
+fn run_describe(paths: &AppPaths, command: &Command) -> anyhow::Result<ExitCode> {
+    let Command::Describe {
+        file,
+        out,
+        model,
+        provider,
+        service,
+        notes,
+    } = command
+    else {
+        return Ok(ExitCode::FAILURE);
+    };
+    let mut loaded = config::load(&paths.config_file);
+    apply_provider(&mut loaded.config, *provider, *service);
+    tokio::runtime::Runtime::new()?.block_on(describe::run(
+        &loaded.config,
+        file,
+        model.as_deref(),
+        out,
+        notes.as_deref(),
+    ))?;
+    Ok(ExitCode::SUCCESS)
 }

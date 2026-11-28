@@ -27,7 +27,9 @@ export class AssistantPanel implements OnInit {
       // Notes belong to one database: reload them whenever another one opens.
       if (this.session.database()) {
         void this.assistant.loadNotes();
+        void this.assistant.loadDescriptions();
       }
+      this.assistant.forgetAnswers();
     });
   }
 

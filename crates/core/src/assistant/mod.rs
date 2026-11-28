@@ -12,6 +12,7 @@
 //! error messages.
 
 pub mod context;
+pub mod describe;
 pub mod examples;
 pub mod facts;
 pub mod hints;
@@ -55,6 +56,20 @@ pub struct Settings {
     pub max_output_tokens: u32,
     pub max_rows: u32,
     pub statement_timeout: Duration,
+    /// The question answered just before, with the query that answered it: a question that
+    /// names no table ("and in 2024?") continues it.
+    pub previous: Option<Previous>,
+    /// Tables the user is looking at in the diagram (selected or in focus): a question that
+    /// names no table is about them.
+    pub viewed: Vec<String>,
+}
+
+/// An earlier question and the query that answered it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Previous {
+    pub question: String,
+    pub sql: String,
 }
 
 impl Settings {
@@ -77,6 +92,8 @@ impl Settings {
             max_output_tokens: 768,
             max_rows,
             statement_timeout,
+            previous: None,
+            viewed: Vec::new(),
         }
     }
 }
@@ -204,6 +221,8 @@ struct Conversation<'a> {
     /// Queries that already failed, normalised, to notice a model sending one back unchanged.
     failed: Vec<String>,
     temperature: f32,
+    /// The earlier question this one continues, given to the model as the turn before it.
+    continued: Option<Previous>,
 }
 
 impl<'a> Conversation<'a> {
@@ -220,11 +239,38 @@ impl<'a> Conversation<'a> {
         // named by it. The definitions are not repeated under the question: tried on the
         // evaluation, a repeated note was followed too literally (a status code where a view
         // was meant) and cost 2 of 57.
-        let holding_values: Vec<usize> = hits
+        let mut holding_values: Vec<usize> = hits
             .iter()
             .filter_map(|h| schema.tables.iter().position(|t| t.id == h.table_id))
             .chain(defined.iter().map(|d| d.table))
             .collect();
+        // A question that names no table continues the previous one, or is about the tables in
+        // view: theirs count as named. A question that names its own tables starts afresh.
+        // Only names count here: "and in Spain?" or "only the cancelled ones" touch a value or a
+        // note, yet they continue the question before.
+        let follow_up = select::core_tables(schema, question, &[]).is_empty();
+        let mut continued = None;
+        if follow_up {
+            if let Some(previous) = &settings.previous {
+                let footprint = crate::analyze::analyze(&previous.sql, schema);
+                let before = holding_values.len();
+                holding_values.extend(footprint.tables.iter().filter_map(|t| {
+                    let id = t.table_id.as_deref()?;
+                    schema.tables.iter().position(|table| table.id == id)
+                }));
+                if holding_values.len() > before {
+                    continued = Some(previous.clone());
+                }
+            }
+            if continued.is_none() {
+                holding_values.extend(
+                    settings
+                        .viewed
+                        .iter()
+                        .filter_map(|id| schema.tables.iter().position(|t| &t.id == id)),
+                );
+            }
+        }
         let chosen: Vec<usize> = if settings.whole_schema {
             (0..schema.tables.len()).collect()
         } else {
@@ -245,6 +291,7 @@ impl<'a> Conversation<'a> {
             unsent: String::new(),
             failed: Vec::new(),
             temperature: 0.0,
+            continued,
         };
         conversation.open();
         conversation
@@ -283,6 +330,15 @@ impl<'a> Conversation<'a> {
             &self.core,
             &rendered.included,
         ));
+        if self.continued.is_some() {
+            // Without it a short follow-up ("only the cancelled ones") is answered on its own,
+            // losing the grouping or the filter of the question before.
+            self.notes.push(
+                "This question continues the previous one: start from the previous query and \
+                 change only what this question asks; keep its grouping, filters and columns."
+                    .into(),
+            );
+        }
         let ids = |indices: &[usize]| {
             indices
                 .iter()
@@ -314,6 +370,14 @@ impl<'a> Conversation<'a> {
             let reply = example.reply(format);
             messages.push(Message::new(Role::User, example.question));
             messages.push(Message::new(Role::Assistant, reply));
+        }
+        // The question it continues, answered as the model would have, right before it.
+        if let Some(previous) = &self.continued {
+            messages.push(Message::new(Role::User, previous.question.clone()));
+            messages.push(Message::new(
+                Role::Assistant,
+                format.example(&[], "", &previous.sql),
+            ));
         }
         messages.push(Message::new(Role::User, question));
         self.unsent = messages

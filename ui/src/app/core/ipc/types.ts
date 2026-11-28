@@ -16,6 +16,8 @@ export type {
   ConfigWarning_Serialize as ConfigWarning,
   ConnectionProfile_Serialize as ConnectionProfile,
   ConnectionWarning,
+  DescribeProgress,
+  Description,
   DbKind,
   Decision,
   Diagnostic_Serialize as Diagnostic,

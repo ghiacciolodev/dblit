@@ -105,12 +105,12 @@ describe('AssistantPanel', () => {
     ];
     const seen: string[] = [];
     const { el, fixture, session } = await render({
-      askAssistant: async (question, channel) => {
+      askAssistant: async (question, previous, viewed, channel) => {
         seen.push(question);
         for (const step of steps) {
           (channel as unknown as TestChannel<Step>).onmessage(step);
         }
-        return fakeCommands().askAssistant(question, channel);
+        return fakeCommands().askAssistant(question, previous, viewed, channel);
       },
     });
 
@@ -133,7 +133,7 @@ describe('AssistantPanel', () => {
         seen.push(question);
         return seen.length === 1
           ? { kind: 'question', question: 'Data di ordine o di spedizione?', plan: '' }
-          : fakeCommands().askAssistant(question, null as never);
+          : fakeCommands().askAssistant(question, null, [], null as never);
       },
     });
 
@@ -257,6 +257,26 @@ describe('AssistantPanel', () => {
     });
     expect(el.textContent).toContain('no key is saved');
     expect(el.querySelector('#assistant-question')).toBeNull();
+  });
+
+  it('sends the previous answer and the selected table with the next question', async () => {
+    const sent: { previous: unknown; viewed: string[] }[] = [];
+    const { el, fixture, session } = await render({
+      askAssistant: async (question, previous, viewed) => {
+        sent.push({ previous, viewed });
+        return fakeCommands().askAssistant(question, previous, viewed, null as never);
+      },
+    });
+
+    await ask(el, fixture, 'Quanti clienti ci sono?');
+    session.selectedTable.set('customers');
+    await ask(el, fixture, 'E in Italia?');
+
+    expect(sent[0]).toEqual({ previous: null, viewed: [] });
+    expect(sent[1]).toEqual({
+      previous: { question: 'Quanti clienti ci sono?', sql: 'SELECT id, name FROM customers' },
+      viewed: ['customers'],
+    });
   });
 
   it('shows model errors', async () => {

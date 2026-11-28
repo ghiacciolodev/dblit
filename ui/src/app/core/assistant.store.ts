@@ -5,6 +5,8 @@ import { COMMANDS, Commands } from './ipc/commands';
 import {
   Answer,
   ApiService,
+  DescribeProgress,
+  Description,
   AssistantStatus,
   Note,
   ProviderChoice,
@@ -29,6 +31,12 @@ export const CHANNELS = new InjectionToken<<T>() => MessageChannel<T>>('dblit ch
 /** One line of the step list. Writing progress updates the line of its attempt in place. */
 export type StepView = Step | { kind: 'writing'; attempt: number; chunks: number };
 
+/** The last question answered with a query: a question that names no table continues it. */
+interface Answered {
+  question: string;
+  sql: string;
+}
+
 /** A question from the model waiting for the user's reply. */
 interface Clarification {
   question: string;
@@ -49,8 +57,13 @@ export class AssistantStore {
   readonly answer = signal<Answer | null>(null);
   readonly error = signal<string | null>(null);
   readonly clarification = signal<Clarification | null>(null);
+  /** Kept for the next question; cleared when another database opens. */
+  readonly answered = signal<Answered | null>(null);
   /** What the user wrote about tables and columns of the open database. */
   readonly notes = signal<Note[]>([]);
+  /** What the model wrote about them; shown where the user wrote nothing. */
+  readonly descriptions = signal<Description[]>([]);
+  readonly describing = signal<DescribeProgress | null>(null);
 
   readonly ready = computed(() => {
     const status = this.status();
@@ -125,7 +138,13 @@ export class AssistantStore {
     const channel = this.channel<Step>();
     channel.onmessage = (step) => this.record(step);
     try {
-      const answer = await this.commands.askAssistant(question, channel as Channel<Step>);
+      const selected = this.session.selectedTable();
+      const answer = await this.commands.askAssistant(
+        question,
+        this.answered(),
+        selected ? [selected] : [],
+        channel as Channel<Step>,
+      );
       this.answer.set(answer);
       this.adopt(answer, question);
     } catch (error) {
@@ -145,6 +164,12 @@ export class AssistantStore {
     await this.commands.cancelAssistant();
   }
 
+  /** Another database: earlier answers say nothing about it. */
+  forgetAnswers(): void {
+    this.answered.set(null);
+    this.clarification.set(null);
+  }
+
   async loadNotes(): Promise<void> {
     if (!this.session.database()) {
       this.notes.set([]);
@@ -156,6 +181,52 @@ export class AssistantStore {
       // Notes help the model but are not needed to use it; a failed read leaves none.
       this.notes.set([]);
     }
+  }
+
+  async loadDescriptions(): Promise<void> {
+    if (!this.session.database()) {
+      this.descriptions.set([]);
+      return;
+    }
+    try {
+      this.descriptions.set(await this.commands.listDescriptions());
+    } catch {
+      this.descriptions.set([]);
+    }
+  }
+
+  /** Has the model describe the tables not described yet, or all of them with `again`. */
+  async describe(again: boolean): Promise<void> {
+    if (this.busy() || this.describing() || !this.session.database()) {
+      return;
+    }
+    const channel = this.channel<DescribeProgress>();
+    channel.onmessage = (progress) => this.describing.set(progress);
+    this.describing.set({ done: 0, total: 0, table: null });
+    this.error.set(null);
+    try {
+      this.descriptions.set(
+        await this.commands.describeTables(
+          again,
+          channel as Parameters<Commands['describeTables']>[1],
+        ),
+      );
+    } catch (error) {
+      if (errorCode(error) !== 'cancelled') {
+        this.error.set(errorMessage(error));
+      }
+      // Tables finished before a stop are saved; show them.
+      await this.loadDescriptions();
+    } finally {
+      this.describing.set(null);
+    }
+  }
+
+  description(tableId: string, column: string | null): string {
+    return (
+      this.descriptions().find((d) => d.table_id === tableId && (d.column ?? null) === column)
+        ?.text ?? ''
+    );
   }
 
   note(tableId: string, column: string | null): string {
@@ -198,6 +269,7 @@ export class AssistantStore {
   private adopt(answer: Answer, asked: string): void {
     switch (answer.kind) {
       case 'query':
+        this.answered.set({ question: asked, sql: answer.sql });
         this.session.replaceQuery(answer.sql);
         this.session.showResult(answer.result);
         void this.session.loadHistory();

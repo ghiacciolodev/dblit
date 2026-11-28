@@ -68,7 +68,7 @@ const NAMES: &[&str] = &["nome", "name", "first_name", "firstname"];
 /// One value as the model should write it in SQL: quoted text or a bare number.
 pub type Literal = String;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ColumnFacts {
     /// The distinct values found when `complete`, otherwise empty.
     pub values: Vec<Literal>,
@@ -79,6 +79,13 @@ pub struct ColumnFacts {
     pub exhaustive: bool,
     /// For text dates and times, one value showing how they are written.
     pub example: Option<Literal>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedColumn {
+    table: String,
+    column: String,
+    facts: ColumnFacts,
 }
 
 /// A value of the database written in the question, such as a city name.
@@ -94,6 +101,10 @@ pub struct Facts {
     columns: HashMap<(String, String), ColumnFacts>,
     table_notes: HashMap<String, String>,
     column_notes: HashMap<(String, String), String>,
+    /// Written by a model, not the user: shown only where there is no note, and dropped first
+    /// when the schema must shrink to fit.
+    table_descriptions: HashMap<String, String>,
+    column_descriptions: HashMap<(String, String), String>,
 }
 
 impl Facts {
@@ -113,6 +124,72 @@ impl Facts {
         self.column_notes
             .get(&(table_id.to_owned(), column.to_lowercase()))
             .map(String::as_str)
+    }
+
+    /// The values read from the data, as JSON for the app's store. Notes and descriptions have
+    /// their own tables and are not part of it.
+    #[must_use]
+    pub fn values_json(&self) -> String {
+        let mut saved: Vec<SavedColumn> = self
+            .columns
+            .iter()
+            .map(|((table, column), facts)| SavedColumn {
+                table: table.clone(),
+                column: column.clone(),
+                facts: facts.clone(),
+            })
+            .collect();
+        saved.sort_by(|a, b| (&a.table, &a.column).cmp(&(&b.table, &b.column)));
+        serde_json::to_string(&saved).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Values saved by [`Facts::values_json`]; `None` when the text is not that.
+    #[must_use]
+    pub fn from_values_json(text: &str) -> Option<Self> {
+        let saved: Vec<SavedColumn> = serde_json::from_str(text).ok()?;
+        Some(Self {
+            columns: saved
+                .into_iter()
+                .map(|s| ((s.table, s.column), s.facts))
+                .collect(),
+            ..Self::default()
+        })
+    }
+
+    #[must_use]
+    pub fn table_description(&self, table_id: &str) -> Option<&str> {
+        self.table_descriptions.get(table_id).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn column_description(&self, table_id: &str, column: &str) -> Option<&str> {
+        self.column_descriptions
+            .get(&(table_id.to_owned(), column.to_lowercase()))
+            .map(String::as_str)
+    }
+
+    /// Replaces the generated descriptions, as (table id, column, text); notes stay.
+    pub fn set_descriptions(
+        &mut self,
+        descriptions: impl IntoIterator<Item = (String, Option<String>, String)>,
+    ) {
+        self.table_descriptions.clear();
+        self.column_descriptions.clear();
+        for (table, column, text) in descriptions {
+            let text = text.trim().to_owned();
+            if text.is_empty() {
+                continue;
+            }
+            match column {
+                Some(column) => {
+                    self.column_descriptions
+                        .insert((table, column.to_lowercase()), text);
+                }
+                None => {
+                    self.table_descriptions.insert(table, text);
+                }
+            }
+        }
     }
 
     /// Every note as (table id, column, text), tables first, in a stable order.

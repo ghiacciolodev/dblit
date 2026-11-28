@@ -737,3 +737,101 @@ async fn notes_bring_in_the_definitions_a_question_relies_on() {
     assert_eq!(matched("Quanti ordini ci sono per ogni anno?"), []);
     assert_eq!(matched("Qual è il prezzo medio dei prodotti?"), []);
 }
+
+async fn ask_continuing(model: &Scripted, fx: &Fixture, question: &str, settings: &Settings) {
+    ask(
+        model,
+        &fx.db,
+        &fx.schema,
+        &Facts::default(),
+        question,
+        settings,
+        &|_| {},
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_question_naming_no_table_continues_the_previous_one() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.previous = Some(Previous {
+        question: "How many orders did Ada place?".into(),
+        sql: "SELECT COUNT(*) FROM orders WHERE customer_id = 1".into(),
+    });
+    let model = Scripted::new(&[query(
+        "",
+        "SELECT COUNT(*) FROM orders WHERE customer_id = 2",
+    )]);
+
+    ask_continuing(&model, &fx, "And Bruno?", &settings).await;
+
+    let sent = &model.requests()[0].messages;
+    let last = sent.len() - 1;
+    assert_eq!(sent[last - 2].content, "How many orders did Ada place?");
+    assert!(
+        sent[last - 1].content.contains("WHERE customer_id = 1"),
+        "{sent:?}"
+    );
+    assert!(
+        sent[0].content.contains("orders"),
+        "the previous query's table is sent"
+    );
+}
+
+#[tokio::test]
+async fn a_question_naming_its_tables_starts_afresh() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.previous = Some(Previous {
+        question: "How many orders did Ada place?".into(),
+        sql: "SELECT COUNT(*) FROM orders WHERE customer_id = 1".into(),
+    });
+    let model = Scripted::new(&[query("", "SELECT COUNT(*) FROM customers")]);
+
+    ask_continuing(&model, &fx, "How many customers are there?", &settings).await;
+
+    let sent = &model.requests()[0].messages;
+    assert!(
+        sent.iter()
+            .all(|m| m.content != "How many orders did Ada place?"),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_question_naming_no_table_is_about_the_table_in_view() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.viewed = vec!["order_lines".into()];
+    let model = Scripted::new(&[query("", "SELECT COUNT(*) FROM order_lines")]);
+    let steps = Mutex::new(Vec::new());
+
+    ask(
+        &model,
+        &fx.db,
+        &fx.schema,
+        &Facts::default(),
+        "How many are there?",
+        &settings,
+        &|step| steps.lock().unwrap().push(step),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    let tables = steps
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .find_map(|s| match s {
+            Step::Tables { tables, .. } => Some(tables),
+            _ => None,
+        });
+    assert_eq!(
+        tables.as_deref().map(|t| t[0].as_str()),
+        Some("order_lines")
+    );
+}

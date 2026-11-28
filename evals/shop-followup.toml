@@ -1,0 +1,103 @@
+# Follow-up questions about the `shop` sample: each one continues the question before it, which
+# the assistant has from the previous turn with the query that answered it. Alone, most of them
+# could not be answered ("and in 2024?" names no table). Run with:
+#   dblit-cli eval samples/shop.sqlite --dataset evals/shop-followup.toml --notes evals/shop-notes.toml
+# with the shop's notes, so the conditions match the main set.
+
+[[question]]
+id = "follow-001"
+previous_question = "Quanti ordini sono stati fatti nel 2023?"
+previous_sql = "SELECT COUNT(*) FROM ordini WHERE substr(data, 1, 4) = '2023'"
+question = "E nel 2024?"
+difficulty = "easy"
+tags = ["follow-up", "year"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE substr(data, 1, 4) = '2024'"
+
+[[question]]
+id = "follow-002"
+previous_question = "Quanti ordini ci sono per ogni canale?"
+previous_sql = "SELECT canale, COUNT(*) FROM ordini GROUP BY canale"
+question = "Solo quelli annullati."
+difficulty = "medium"
+tags = ["follow-up", "coded"]
+gold_sql = "SELECT canale, COUNT(*) FROM ordini WHERE stato = 4 GROUP BY canale"
+
+[[question]]
+id = "follow-003"
+previous_question = "Quanti clienti ci sono in Italia?"
+previous_sql = """
+SELECT COUNT(*) FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+WHERE p.nome = 'Italia'
+"""
+question = "E in Spagna?"
+difficulty = "medium"
+tags = ["follow-up", "join"]
+gold_sql = """
+SELECT COUNT(*) FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+WHERE p.nome = 'Spagna'
+"""
+
+[[question]]
+id = "follow-004"
+previous_question = "Quanti ordini sono stati fatti dall'app?"
+previous_sql = "SELECT COUNT(*) FROM ordini WHERE canale = 'app'"
+question = "E dal negozio?"
+difficulty = "easy"
+tags = ["follow-up"]
+gold_sql = "SELECT COUNT(*) FROM ordini WHERE canale = 'negozio'"
+
+[[question]]
+id = "follow-005"
+previous_question = "Quanti clienti ci sono per ogni paese?"
+previous_sql = """
+SELECT p.nome, COUNT(*) FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+GROUP BY p.nome
+"""
+question = "Ordinali dal più numeroso e tieni i primi 3."
+difficulty = "medium"
+tags = ["follow-up", "top"]
+order_matters = true
+gold_sql = """
+SELECT p.nome, COUNT(*) AS n FROM clienti c
+JOIN citta t ON t.id = c.id_citta
+JOIN paesi p ON p.codice = t.codice_paese
+GROUP BY p.nome
+ORDER BY n DESC
+LIMIT 3
+"""
+
+[[question]]
+id = "follow-006"
+previous_question = "Quanti ordini ci sono per ogni anno?"
+previous_sql = "SELECT substr(data, 1, 4) AS anno, COUNT(*) FROM ordini GROUP BY anno"
+question = "Togli gli annullati."
+difficulty = "medium"
+tags = ["follow-up", "coded", "year"]
+gold_sql = "SELECT substr(data, 1, 4) AS anno, COUNT(*) FROM ordini WHERE stato <> 4 GROUP BY anno"
+
+[[question]]
+id = "follow-007"
+previous_question = "Quanti clienti sono aziende?"
+previous_sql = "SELECT COUNT(*) FROM clienti WHERE tipo = 'A'"
+question = "E i privati?"
+difficulty = "easy"
+tags = ["follow-up", "coded"]
+gold_sql = "SELECT COUNT(*) FROM clienti WHERE tipo = 'P'"
+
+[[question]]
+id = "follow-008"
+previous_question = "Quanti ordini ci sono per ogni stato?"
+previous_sql = "SELECT stato, COUNT(*) FROM ordini GROUP BY stato"
+question = "Mostra anche la percentuale sul totale."
+difficulty = "hard"
+tags = ["follow-up", "percent"]
+gold_sql = """
+SELECT stato, COUNT(*), 100.0 * COUNT(*) / (SELECT COUNT(*) FROM ordini)
+FROM ordini GROUP BY stato
+"""

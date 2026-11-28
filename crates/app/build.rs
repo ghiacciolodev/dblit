@@ -35,6 +35,8 @@ const COMMANDS: &[&str] = &[
     "cancel_assistant",
     "list_notes",
     "save_note",
+    "describe_tables",
+    "list_descriptions",
 ];
 
 fn main() {

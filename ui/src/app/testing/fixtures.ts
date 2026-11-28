@@ -241,6 +241,8 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     }),
     pickCertificate: async () => null,
     saveCsv: async () => true,
+    describeTables: async () => [],
+    listDescriptions: async () => [],
     saveExport: async () => true,
     assistantStatus: async () => assistantReady,
     pullModel: async () => null,

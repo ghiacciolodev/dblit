@@ -248,6 +248,38 @@
         What the database cannot say by itself, such as what a code means. The assistant reads these
         notes with every question.
       </p>
+      <div class="describe">
+        @if (assistant.describing(); as progress) {
+          <progress [max]="progress.total || 1" [value]="progress.done"></progress>
+          <span class="muted" i18n="@@assistant.describing"
+            >Describing {{ progress.table ?? '' }} ({{ progress.done }}/{{ progress.total }})</span
+          >
+          <button type="button" (click)="assistant.cancel()" i18n="@@assistant.stopDescribing">
+            Stop
+          </button>
+        } @else {
+          <button
+            type="button"
+            (click)="assistant.describe(false)"
+            [disabled]="assistant.busy()"
+            title="The model writes a description of each table not described yet; grey text in the fields below. Your notes always win."
+            i18n-title="@@assistant.describeTitle"
+            i18n="@@assistant.describe"
+          >
+            Describe tables
+          </button>
+          @if (assistant.descriptions().length > 0) {
+            <button
+              type="button"
+              (click)="assistant.describe(true)"
+              [disabled]="assistant.busy()"
+              i18n="@@assistant.describeAgain"
+            >
+              Describe again
+            </button>
+          }
+        }
+      </div>
       <app-notes-editor />
     </details>
 

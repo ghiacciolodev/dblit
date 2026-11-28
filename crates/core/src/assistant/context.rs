@@ -138,7 +138,9 @@ pub(crate) fn render_table(
         }
     };
 
-    let mut out = table_header(dialect, facts, table);
+    // A table shrunk to fit keeps what the user wrote and drops what a model guessed.
+    let described = compact.is_none();
+    let mut out = table_header(dialect, facts, table, described);
     let mut omitted = 0usize;
     for column in &table.columns {
         if compact.is_some_and(|keep| !needed(schema, facts, table, &column.name, keep)) {
@@ -168,10 +170,12 @@ pub(crate) fn render_table(
                 probable(relation)
             );
         }
-        let remark = column_remark(
-            facts.column_note(&table.id, &column.name),
-            facts.column(&table.id, &column.name),
-        );
+        let note = facts.column_note(&table.id, &column.name).or_else(|| {
+            described
+                .then(|| facts.column_description(&table.id, &column.name))
+                .flatten()
+        });
+        let remark = column_remark(note, facts.column(&table.id, &column.name));
         if !remark.is_empty() {
             let _ = write!(out, " -- {remark}");
         }
@@ -202,7 +206,7 @@ pub(crate) fn render_table(
 }
 
 /// `TABLE name  -- about N rows; note`, then a view's query.
-fn table_header(dialect: Dialect, facts: &Facts, table: &Table) -> String {
+fn table_header(dialect: Dialect, facts: &Facts, table: &Table, described: bool) -> String {
     let kind = match table.kind {
         TableKind::View => "VIEW",
         TableKind::Table => "TABLE",
@@ -212,7 +216,12 @@ fn table_header(dialect: Dialect, facts: &Facts, table: &Table) -> String {
     if let Some(rows) = table.estimated_rows.filter(|r| *r >= 0.0) {
         remarks.push(format!("about {} rows", round_rows(rows)));
     }
-    if let Some(note) = facts.table_note(&table.id) {
+    let note = facts.table_note(&table.id).or_else(|| {
+        described
+            .then(|| facts.table_description(&table.id))
+            .flatten()
+    });
+    if let Some(note) = note {
         remarks.push(one_line(note));
     }
     if !remarks.is_empty() {

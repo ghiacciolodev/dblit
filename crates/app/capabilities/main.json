@@ -36,6 +36,8 @@
     "allow-ask-assistant",
     "allow-cancel-assistant",
     "allow-list-notes",
-    "allow-save-note"
+    "allow-save-note",
+    "allow-describe-tables",
+    "allow-list-descriptions"
   ]
 }

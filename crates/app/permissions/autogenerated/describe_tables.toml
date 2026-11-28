@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-describe-tables"
+description = "Enables the describe_tables command without any pre-configured scope."
+commands.allow = ["describe_tables"]
+
+[[permission]]
+identifier = "deny-describe-tables"
+description = "Denies the describe_tables command without any pre-configured scope."
+commands.deny = ["describe_tables"]

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use dblit_core::assistant::describe;
 use dblit_core::assistant::facts::{self, Facts};
 use dblit_core::connect::{ConnectionProfile, Database, ServerInfo, ServerLimits};
 use dblit_core::schema::{self, Schema};
@@ -12,6 +13,10 @@ use secrecy::SecretString;
 use serde::Serialize;
 
 use crate::commands::{CommandError, ErrorCode, OpenedDatabase};
+
+/// Values read from the data are reused for a day: codes and formats rarely change faster, and
+/// reading them again takes seconds on a large schema.
+const VALUES_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub struct Session {
     pub db: Database,
@@ -67,18 +72,55 @@ impl Session {
         on_first_read: impl FnOnce(),
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Facts, CommandError> {
+        let schema = self.schema()?;
         let mut known = if allow_values {
-            let schema = self.schema()?;
             self.column_facts
                 .get_or_init(|| async {
+                    let fingerprint = describe::schema_fingerprint(&schema);
+                    let saved = store
+                        .cached_values(&self.source, &fingerprint, VALUES_MAX_AGE_MS)
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|text| Facts::from_values_json(&text));
+                    if let Some(saved) = saved {
+                        return saved;
+                    }
                     on_first_read();
-                    facts::gather(&self.db, &schema, cancel).await
+                    let read = facts::gather(&self.db, &schema, cancel).await;
+                    if let Err(error) = store
+                        .save_values(&self.source, &fingerprint, &read.values_json())
+                        .await
+                    {
+                        tracing::warn!(%error, "column values could not be saved");
+                    }
+                    read
                 })
                 .await
                 .clone()
         } else {
             Facts::default()
         };
+        // Descriptions of a table that changed since are stale: they are left out until the
+        // table is described again.
+        let current: std::collections::HashMap<&str, String> = schema
+            .tables
+            .iter()
+            .map(|t| (t.id.as_str(), describe::fingerprint(t)))
+            .collect();
+        let descriptions = store
+            .descriptions(&self.source)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "descriptions could not be read");
+                Vec::new()
+            });
+        known.set_descriptions(
+            descriptions
+                .into_iter()
+                .filter(|d| current.get(d.table_id.as_str()) == Some(&d.fingerprint))
+                .map(|d| (d.table_id, d.column, d.text)),
+        );
         let notes = store.notes(&self.source).await.unwrap_or_else(|error| {
             tracing::warn!(%error, "notes could not be read");
             Vec::new()

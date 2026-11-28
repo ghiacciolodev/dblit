@@ -41,6 +41,8 @@ pub struct Options {
     /// Notes file; `None` looks for `<dataset>-notes.toml` next to the dataset.
     pub notes: Option<PathBuf>,
     pub no_notes: bool,
+    /// Descriptions a model wrote (`dblit-cli describe`), shown where there is no note.
+    pub descriptions: Option<PathBuf>,
     pub out: Option<PathBuf>,
 }
 
@@ -87,6 +89,8 @@ struct Report {
     whole_schema: bool,
     /// The notes file the run used, if any: results with and without notes are not comparable.
     notes: Option<String>,
+    /// The descriptions file the run used, if any.
+    descriptions: Option<String>,
     context_tokens: u32,
     schema_budget_tokens: u32,
     /// What Ollama reported for the model in memory at the end: weights plus context cache.
@@ -184,6 +188,10 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
         max_repair_attempts: settings.max_repair_attempts,
         whole_schema: settings.whole_schema,
         notes: notes_file.as_ref().map(|p| p.display().to_string()),
+        descriptions: options
+            .descriptions
+            .as_ref()
+            .map(|p| p.display().to_string()),
         context_tokens: provider.context_tokens(),
         schema_budget_tokens: settings.schema_budget_tokens,
         memory_bytes,
@@ -247,6 +255,15 @@ async fn facts_for(
         let notes = eval::load_notes(path)?;
         facts.set_notes(notes.into_iter().map(|n| (n.table_id, n.column, n.text)));
     }
+    if let Some(path) = &options.descriptions {
+        let descriptions = eval::load_notes(path)?;
+        facts.set_descriptions(
+            descriptions
+                .into_iter()
+                .map(|n| (n.table_id, n.column, n.text)),
+        );
+        println!("descriptions: {}", path.display());
+    }
     Ok((facts, notes_file))
 }
 
@@ -261,6 +278,19 @@ fn notes_path(options: &Options) -> Option<PathBuf> {
     let stem = options.dataset.file_stem()?.to_string_lossy().into_owned();
     let guess = options.dataset.with_file_name(format!("{stem}-notes.toml"));
     guess.exists().then_some(guess)
+}
+
+/// The settings for one case: a follow-up gets the question it continues.
+fn with_previous(settings: &Settings, case: &Case) -> Settings {
+    let mut settings = settings.clone();
+    settings.previous = match (&case.previous_question, &case.previous_sql) {
+        (Some(question), Some(sql)) => Some(assistant::Previous {
+            question: question.clone(),
+            sql: sql.clone(),
+        }),
+        _ => None,
+    };
+    settings
 }
 
 async fn run_case(
@@ -302,7 +332,7 @@ async fn run_case(
         schema,
         facts,
         &case.question,
-        settings,
+        &with_previous(settings, case),
         &on_step,
         &CancellationToken::new(),
     )

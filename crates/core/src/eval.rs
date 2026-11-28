@@ -33,6 +33,12 @@ pub struct Case {
     /// The question asks for an order ("the five largest"), so rows must come in that order.
     #[serde(default)]
     pub order_matters: bool,
+    /// For a follow-up ("and in 2024?"): the question asked just before and the query that
+    /// answered it, as the assistant would have them from the previous turn.
+    #[serde(default)]
+    pub previous_question: Option<String>,
+    #[serde(default)]
+    pub previous_sql: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
@@ -383,8 +389,20 @@ mod tests {
             }
         }
         assert!(cases.len() >= at_least, "only {} questions", cases.len());
-        for case in &cases {
-            let footprint = crate::analyze::analyze(&case.gold_sql, &schema);
+        // A follow-up's previous query is shown to the model as an answer: it must be right too.
+        let queries = cases.iter().flat_map(|case| {
+            std::iter::once(&case.gold_sql)
+                .chain(case.previous_sql.as_ref())
+                .map(move |sql| (case, sql))
+        });
+        for (case, sql) in queries {
+            assert_eq!(
+                case.previous_question.is_some(),
+                case.previous_sql.is_some(),
+                "{}: a previous question needs its query and the other way round",
+                case.id
+            );
+            let footprint = crate::analyze::analyze(sql, &schema);
             let errors: Vec<_> = footprint
                 .diagnostics
                 .iter()
@@ -392,7 +410,7 @@ mod tests {
                 .collect();
             assert!(errors.is_empty(), "{}: {errors:?}", case.id);
             let guarded = guard(
-                &case.gold_sql,
+                sql,
                 &GuardContext {
                     dialect: schema.dialect,
                     max_rows: 10_000,
@@ -416,6 +434,18 @@ mod tests {
     async fn every_gold_query_runs_on_the_sample() {
         let shop = dblit_test_support::generate(dblit_test_support::SHOP_SEED);
         assert_gold_runs(&shop, "shop.toml", Some("shop-notes.toml"), 50).await;
+    }
+
+    /// Follow-ups: their own gold queries and the previous ones they continue must both run.
+    #[tokio::test]
+    async fn every_follow_up_runs_on_the_sample() {
+        let shop = dblit_test_support::generate(dblit_test_support::SHOP_SEED);
+        assert_gold_runs(&shop, "shop-followup.toml", Some("shop-notes.toml"), 8).await;
+        let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/shop-followup.toml");
+        assert!(
+            load(&set).unwrap().iter().all(|c| c.previous_sql.is_some()),
+            "every question of the follow-up set continues one"
+        );
     }
 
     /// The hostile values must really be there, or the injection questions test nothing.

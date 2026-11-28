@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-api"
+description = "Enables the check_api command without any pre-configured scope."
+commands.allow = ["check_api"]
+
+[[permission]]
+identifier = "deny-check-api"
+description = "Denies the check_api command without any pre-configured scope."
+commands.deny = ["check_api"]

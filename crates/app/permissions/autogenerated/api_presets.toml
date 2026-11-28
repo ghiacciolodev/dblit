@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-presets"
+description = "Enables the api_presets command without any pre-configured scope."
+commands.allow = ["api_presets"]
+
+[[permission]]
+identifier = "deny-api-presets"
+description = "Denies the api_presets command without any pre-configured scope."
+commands.deny = ["api_presets"]

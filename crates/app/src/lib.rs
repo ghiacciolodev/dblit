@@ -247,6 +247,41 @@ mod tests {
         );
     }
 
+    /// A command missing from `build.rs` or the capabilities is refused in the real app, while
+    /// every test with fake commands still passes; this catches it.
+    #[test]
+    fn every_command_is_permitted() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let fresh = std::env::temp_dir().join(format!("dblit-commands-{}.ts", std::process::id()));
+        export_to(&fresh);
+        let bindings = std::fs::read_to_string(&fresh).expect("read fresh bindings");
+        let _ = std::fs::remove_file(&fresh);
+        let mut invoked: Vec<String> = bindings
+            .split("__TAURI_INVOKE<")
+            .skip(1)
+            .filter_map(|rest| rest.split("(\"").nth(1)?.split('"').next())
+            .map(str::to_owned)
+            .collect();
+        invoked.sort();
+        invoked.dedup();
+        assert!(invoked.len() > 30, "parsed {invoked:?}");
+
+        let build = std::fs::read_to_string(root.join("build.rs")).expect("read build.rs");
+        let capabilities = std::fs::read_to_string(root.join("capabilities/main.json"))
+            .expect("read capabilities");
+        for command in &invoked {
+            assert!(
+                build.contains(&format!("\"{command}\"")),
+                "{command} is not listed in build.rs"
+            );
+            let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+            assert!(
+                capabilities.contains(&permission),
+                "{command} is not granted in capabilities/main.json"
+            );
+        }
+    }
+
     /// Writes the bindings; run through `just bindings`.
     #[test]
     #[ignore = "writes into the source tree"]

@@ -431,6 +431,17 @@ export type Llm_Deserialize = {
 	use_gpu?: boolean,
 	/**  Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower. */
 	threads?: number,
+	/**
+	 *  How the model answers: JSON with a plan, or the SQL alone. `auto` picks SQL for models
+	 *  whose name contains "sql", which are trained to answer that way.
+	 */
+	reply_format?: ReplyFormatSetting,
+	/**
+	 *  Queries written per question by models that answer in plain SQL, from 1 to 7. They are
+	 *  all run and the result most of them agree on wins; extra ones cost a second or two each.
+	 *  1 by default: on our questions the candidates agreed even when wrong.
+	 */
+	candidates?: number,
 };
 
 /**  The local model that writes SQL. Only Ollama for now: nothing leaves the computer. */
@@ -453,6 +464,17 @@ export type Llm_Serialize = {
 	use_gpu: boolean,
 	/**  Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower. */
 	threads: number,
+	/**
+	 *  How the model answers: JSON with a plan, or the SQL alone. `auto` picks SQL for models
+	 *  whose name contains "sql", which are trained to answer that way.
+	 */
+	reply_format: ReplyFormatSetting,
+	/**
+	 *  Queries written per question by models that answer in plain SQL, from 1 to 7. They are
+	 *  all run and the result most of them agree on wins; extra ones cost a second or two each.
+	 *  1 by default: on our questions the candidates agreed even when wrong.
+	 */
+	candidates: number,
 };
 
 /**  A model installed in Ollama. */
@@ -673,6 +695,8 @@ export type Relation_Serialize = {
  */
 export type RepairAttempts = number;
 
+export type ReplyFormatSetting = "auto" | "json" | "sql";
+
 export type ResultColumn = {
 	name: string,
 	kind: CellKind,
@@ -710,6 +734,8 @@ export type Severity = "error" | "warning";
 
 /**  Progress, streamed to the interface as it happens. */
 export type Step = 
+/**  Several candidate queries ran; `agreeing` of them returned the result that was kept. */
+{ kind: "voted"; candidates: number; agreeing: number } | 
 /**
  *  Reading the values of short code lists, once per database: the first question waits for
  *  it, the next ones reuse it.

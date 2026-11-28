@@ -106,9 +106,10 @@ fn request(text: &str) -> GenerateRequest {
             Message::new(Role::System, "write SQL"),
             Message::new(Role::User, text),
         ],
-        format: json!({ "type": "object" }),
+        format: Some(json!({ "type": "object" })),
         max_output_tokens: 512,
         temperature: 0.0,
+        seed: 7,
     }
 }
 

@@ -314,15 +314,17 @@ impl Ollama {
             "model": self.settings.model,
             "messages": request.messages,
             "stream": true,
-            "format": request.format,
             "keep_alive": format!("{}m", self.settings.keep_alive_minutes),
             "options": {
                 "temperature": request.temperature,
-                "seed": 7,
+                "seed": request.seed,
                 "num_ctx": self.settings.context_tokens,
                 "num_predict": request.max_output_tokens,
             },
         });
+        if let (Some(format), Some(map)) = (&request.format, body.as_object_mut()) {
+            map.insert("format".into(), format.clone());
+        }
         if let Some(options) = body.get_mut("options").and_then(Value::as_object_mut) {
             if !self.settings.use_gpu {
                 // No layers on the graphics card: the model runs on the processor only.

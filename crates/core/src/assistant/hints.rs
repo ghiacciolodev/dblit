@@ -8,7 +8,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::context::{quote, sql_name};
-use super::facts::ValueHit;
+use super::facts::{Facts, ValueHit};
 use crate::schema::Schema;
 
 const MONTHS: &[(&[&str], u8)] = &[
@@ -82,7 +82,16 @@ const SUPERLATIVES: &[&str] = &[
 
 /// Notes for the question, in the order the model should read them.
 #[must_use]
-pub fn for_question(question: &str, schema: &Schema, hits: &[ValueHit]) -> Vec<String> {
+///
+/// `tables` are the ids of the tables the model will see: date filters are given for their
+/// columns only, since a filter on another table's column misleads more than it helps.
+pub fn for_question(
+    question: &str,
+    schema: &Schema,
+    facts: &Facts,
+    hits: &[ValueHit],
+    tables: &[String],
+) -> Vec<String> {
     let words: Vec<String> = question
         .split(|c: char| !c.is_alphanumeric() && c != '%')
         .filter(|w| !w.is_empty())
@@ -112,6 +121,7 @@ pub fn for_question(question: &str, schema: &Schema, hits: &[ValueHit]) -> Vec<S
         .collect();
     for year in &years {
         notes.push(format!("{year} is a year: filter a date column on it."));
+        notes.extend(date_filters(schema, facts, tables, *year));
     }
     for (names, number) in MONTHS {
         if has(names) {
@@ -126,16 +136,33 @@ pub fn for_question(question: &str, schema: &Schema, hits: &[ValueHit]) -> Vec<S
     let per = has(&[
         "per", "ogni", "ciascun", "ciascuno", "ciascuna", "each", "every",
     ]);
-    if average && per {
+    // "il valore medio di un ordine", "the average value of an order": one item, not one row.
+    let of_one = words.windows(2).any(|w| {
+        matches!(
+            (w[0].as_str(), w[1].as_str()),
+            ("di" | "of", "un" | "una" | "uno" | "a" | "an")
+        )
+    });
+    if average && (per || of_one) {
         notes.push(
             "An average per item needs the totals per item first: compute them in a subquery, then AVG over it."
                 .into(),
         );
     }
 
+    // "più di 40", "more than 40", "almeno 3": a threshold to compare with, not a ranking.
+    let threshold = |i: usize| {
+        let before = |k: usize| i.checked_sub(k).map(|j| words[j].as_str());
+        matches!(
+            before(1),
+            Some("di" | "than" | "almeno" | "oltre" | "over" | "under" | "sotto")
+        ) || matches!((before(2), before(1)), (Some("at"), Some("least" | "most")))
+    };
     let top = words
         .iter()
-        .filter_map(|w| w.parse::<u16>().ok())
+        .enumerate()
+        .filter(|&(i, _)| !threshold(i))
+        .filter_map(|(_, w)| w.parse::<u16>().ok())
         .find(|n| (1..=100).contains(n) && !years.contains(n));
     if let Some(n) = top
         && has(SUPERLATIVES)
@@ -163,6 +190,34 @@ pub fn for_question(question: &str, schema: &Schema, hits: &[ValueHit]) -> Vec<S
         "uniche",
     ]) {
         notes.push("Count different values with COUNT(DISTINCT column).".into());
+    }
+    notes
+}
+
+/// A ready-made filter per text date column of the tables sent, written for its format: small
+/// models copy it, while a remark about the format in the schema is easy for them to overlook.
+/// The substr form works in every supported dialect.
+fn date_filters(schema: &Schema, facts: &Facts, tables: &[String], year: u16) -> Vec<String> {
+    let mut notes = Vec::new();
+    for (table_id, column, day_first) in facts
+        .text_dates()
+        .into_iter()
+        .filter(|(t, _, _)| tables.contains(t))
+        .take(4)
+    {
+        let Some(table) = schema.table(&table_id) else {
+            continue;
+        };
+        let col = quote(schema.dialect, &column);
+        let (format, start) = if day_first {
+            ("day/month/year", 7)
+        } else {
+            ("year-month-day", 1)
+        };
+        notes.push(format!(
+            "{}.{col} is written {format}: for {year} use substr({col}, {start}, 4) = '{year}'.",
+            sql_name(schema.dialect, table)
+        ));
     }
     notes
 }
@@ -204,7 +259,7 @@ mod tests {
     }
 
     fn notes(question: &str) -> Vec<String> {
-        for_question(question, &empty(), &[])
+        for_question(question, &empty(), &Facts::default(), &[], &[])
     }
 
     #[test]
@@ -246,9 +301,26 @@ mod tests {
                 .iter()
                 .any(|n| n.contains("subquery"))
         );
+        assert!(
+            notes("Qual è il valore medio di un ordine?")
+                .iter()
+                .any(|n| n.contains("subquery"))
+        );
         let top = notes("I 5 clienti che hanno speso di più nel 2025");
         assert!(top.iter().any(|n| n.contains("LIMIT 5")), "{top:?}");
         assert!(!top.iter().any(|n| n.contains("LIMIT 2025")), "{top:?}");
+        // A threshold is not a ranking.
+        for question in [
+            "Quali città hanno più di 40 clienti?",
+            "Customers with more than 3 orders",
+            "Prodotti venduti almeno 5 volte, i più cari",
+        ] {
+            let found = notes(question);
+            assert!(
+                !found.iter().any(|n| n.contains("LIMIT")),
+                "{question}: {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -269,6 +341,52 @@ mod tests {
                 .any(|n| n.contains("DISTINCT"))
         );
         assert_eq!(notes("Quanti clienti ci sono?"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_year_on_day_first_dates_comes_with_the_filter() {
+        let mut schema = empty();
+        schema.tables.push(crate::schema::Table {
+            id: "resi".into(),
+            namespace: None,
+            name: "resi".into(),
+            kind: crate::schema::TableKind::Table,
+            columns: Vec::new(),
+            primary_key: Vec::new(),
+            indexes: Vec::new(),
+            estimated_rows: None,
+            definition: None,
+        });
+        let mut facts = Facts::default();
+        facts.insert(
+            "resi",
+            "data_reso",
+            crate::assistant::facts::ColumnFacts {
+                values: Vec::new(),
+                complete: false,
+                example: Some("'25/03/2025'".into()),
+            },
+        );
+        let found = for_question(
+            "Quanti resi nel 2025?",
+            &schema,
+            &facts,
+            &[],
+            &["resi".into()],
+        );
+        // Not shown when the table is not among those sent.
+        let elsewhere = for_question("Quanti resi nel 2025?", &schema, &facts, &[], &[]);
+        assert!(
+            !elsewhere.iter().any(|n| n.contains("substr")),
+            "{elsewhere:?}"
+        );
+        assert!(
+            found.contains(
+                &"resi.data_reso is written day/month/year: for 2025 use substr(data_reso, 7, 4) = '2025'."
+                    .to_owned()
+            ),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -294,7 +412,7 @@ mod tests {
             value: "'Milano'".into(),
         }];
         assert_eq!(
-            for_question("clienti a Milano", &schema, &hits),
+            for_question("clienti a Milano", &schema, &Facts::default(), &hits, &[]),
             ["'Milano' is a value of citta.nome."]
         );
     }

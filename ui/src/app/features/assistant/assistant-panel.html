@@ -140,6 +140,14 @@
             @case ('running') {
               <span i18n="@@assistant.step.running">Running the query</span>
             }
+            @case ('voted') {
+              @if (step.kind === 'voted') {
+                <span i18n="@@assistant.step.voted"
+                  >{{ step.agreeing }} of {{ step.candidates }} candidate queries agree on the
+                  result</span
+                >
+              }
+            }
             @case ('reading_values') {
               <span class="muted" i18n="@@assistant.step.readingValues"
                 >Reading the values of short columns, once for this database</span

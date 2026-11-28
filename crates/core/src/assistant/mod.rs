@@ -15,7 +15,9 @@ pub mod context;
 pub mod examples;
 pub mod facts;
 pub mod hints;
+pub mod mschema;
 pub mod prompt;
+pub mod quotes;
 pub mod select;
 
 use std::time::Duration;
@@ -31,11 +33,19 @@ use crate::llm::{GenerateRequest, LlmError, Message, Provider, Role};
 use crate::schema::Schema;
 
 use facts::Facts;
-use prompt::Reply;
+use prompt::{Reply, ReplyFormat};
 
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub max_tables: usize,
+    /// JSON with a plan for general models, the SQL alone for models trained only on SQL.
+    pub reply_format: ReplyFormat,
+    /// Queries written for the first attempt; above 1 they vote with their results.
+    pub candidates: u8,
+    /// For plain-SQL models: the template they were trained on (M-Schema, Chinese instructions)
+    /// rather than our rules and examples. Off by default: on our questions `XiYanSQL` 3B got
+    /// 9 of 12 with ours and 8 of 12 with its own.
+    pub native_prompt: bool,
     /// Every table goes to the model instead of the ones chosen by name: only for comparing the
     /// two approaches in the evaluation.
     pub whole_schema: bool,
@@ -58,6 +68,9 @@ impl Settings {
     ) -> Self {
         Self {
             max_tables: 8,
+            reply_format: ReplyFormat::Json,
+            candidates: 1,
+            native_prompt: false,
             whole_schema: false,
             schema_budget_tokens,
             max_repair_attempts,
@@ -73,6 +86,11 @@ impl Settings {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
+    /// Several candidate queries ran; `agreeing` of them returned the result that was kept.
+    Voted {
+        candidates: u8,
+        agreeing: u8,
+    },
     /// Reading the values of short code lists, once per database: the first question waits for
     /// it, the next ones reuse it.
     ReadingValues,
@@ -194,18 +212,28 @@ impl<'a> Conversation<'a> {
             .iter()
             .filter_map(|h| schema.tables.iter().position(|t| t.id == h.table_id))
             .collect();
+        let chosen: Vec<usize> = if settings.whole_schema {
+            (0..schema.tables.len()).collect()
+        } else {
+            select::choose(schema, question, settings.max_tables, &holding_values)
+        };
+        let chosen_ids: Vec<String> = chosen
+            .iter()
+            .filter_map(|&i| schema.tables.get(i).map(|t| t.id.clone()))
+            .collect();
         let mut conversation = Self {
             schema,
             facts,
             settings,
             question,
-            notes: hints::for_question(question, schema, &hits),
-            on_step,
-            chosen: if settings.whole_schema {
-                (0..schema.tables.len()).collect()
-            } else {
-                select::choose(schema, question, settings.max_tables, &holding_values)
+            notes: {
+                let mut notes = hints::for_question(question, schema, facts, &hits, &chosen_ids);
+                let core = select::core_tables(schema, question, &holding_values);
+                notes.extend(select::join_paths(schema, &core, &chosen));
+                notes
             },
+            on_step,
+            chosen,
             messages: Vec::new(),
             unsent: String::new(),
             failed: Vec::new(),
@@ -218,12 +246,24 @@ impl<'a> Conversation<'a> {
     /// Starts from the instructions with the chosen tables and the question. Starting over
     /// instead of appending keeps the prefix identical for the server's cache.
     fn open(&mut self) {
-        let rendered = context::render(
-            self.schema,
-            self.facts,
-            &self.chosen,
-            self.settings.schema_budget_tokens,
-        );
+        let format = self.settings.reply_format;
+        let native = format == ReplyFormat::Sql && self.settings.native_prompt;
+        let rendered = if native {
+            mschema::render(
+                self.schema,
+                self.facts,
+                "db",
+                &self.chosen,
+                self.settings.schema_budget_tokens,
+            )
+        } else {
+            context::render(
+                self.schema,
+                self.facts,
+                &self.chosen,
+                self.settings.schema_budget_tokens,
+            )
+        };
         let ids = |indices: &[usize]| {
             indices
                 .iter()
@@ -234,14 +274,27 @@ impl<'a> Conversation<'a> {
             tables: ids(&rendered.included),
             left_out: ids(&rendered.dropped),
         });
-        let system = prompt::system(self.schema.dialect, &rendered.text);
+        if native {
+            // Models made for SQL get the one message they were trained on, nothing else.
+            let text = mschema::prompt(
+                self.schema.dialect,
+                &rendered.text,
+                self.question,
+                &self.notes,
+            );
+            self.unsent.clone_from(&text);
+            self.messages = vec![Message::new(Role::User, text)];
+            return;
+        }
+        let system = prompt::system(self.schema.dialect, &rendered.text, format);
         let question = prompt::question(self.question, &self.notes);
         let mut messages = vec![Message::new(Role::System, system)];
         // Examples go in as earlier turns: the model sees questions on these very tables
         // answered in the exact format it must use.
         for example in examples::build(self.schema, self.facts, &rendered.included) {
+            let reply = example.reply(format);
             messages.push(Message::new(Role::User, example.question));
-            messages.push(Message::new(Role::Assistant, example.reply));
+            messages.push(Message::new(Role::Assistant, reply));
         }
         messages.push(Message::new(Role::User, question));
         self.unsent = messages
@@ -259,9 +312,10 @@ impl<'a> Conversation<'a> {
         });
         GenerateRequest {
             messages: self.messages.clone(),
-            format: prompt::reply_schema(),
+            format: self.settings.reply_format.constraint(),
             max_output_tokens: self.settings.max_output_tokens,
             temperature: self.temperature,
+            seed: 7,
         }
     }
 
@@ -274,7 +328,13 @@ impl<'a> Conversation<'a> {
         // The same deterministic prompt would produce the same mistake again; a little
         // randomness is what gets a model out of the loop.
         self.temperature = if repeated { 0.5 } else { 0.0 };
-        let fix = prompt::repair(problems, self.schema, footprint, repeated);
+        let fix = prompt::repair(
+            problems,
+            self.schema,
+            footprint,
+            repeated,
+            self.settings.reply_format,
+        );
         self.unsent.clone_from(&fix);
         self.messages.push(Message::new(Role::User, fix));
     }
@@ -284,7 +344,7 @@ impl<'a> Conversation<'a> {
             .iter()
             .rev()
             .find(|m| m.role == Role::Assistant)
-            .and_then(|m| prompt::parse_reply(&m.content).ok())
+            .and_then(|m| self.settings.reply_format.parse(&m.content).ok())
     }
 }
 
@@ -336,19 +396,8 @@ pub async fn ask<P: Provider>(
             .messages
             .push(Message::new(Role::Assistant, generated.text.clone()));
 
-        let parsed = prompt::parse_reply(&generated.text);
-        let (plan, sql) = parsed.as_ref().map_or_else(
-            |_| (String::new(), String::new()),
-            |r| (r.plan.clone(), r.sql.clone()),
-        );
-        on_step(Step::Reply {
-            attempt,
-            plan,
-            sql,
-            elapsed_ms: generated.elapsed_ms,
-            prompt_tokens: generated.prompt_tokens,
-            output_tokens: generated.output_tokens,
-        });
+        let parsed = settings.reply_format.parse(&generated.text);
+        report_reply(on_step, attempt, parsed.as_ref().ok(), &generated);
 
         let verdict = match parsed {
             Err(message) => Verdict::Retry {
@@ -377,24 +426,29 @@ pub async fn ask<P: Provider>(
                 plan,
                 footprint,
                 notes,
-            } => match execute(db, &sql, settings, on_step, cancel).await {
-                Ok(result) => return Ok(answered(sql, plan, footprint, result, notes, attempt)),
-                Err(ExecError::Cancelled) => return Err(AssistError::Cancelled),
-                // Asking a small model to make a slow query fast rarely works; the user decides
-                // what to do with it.
-                Err(error @ ExecError::Timeout(_)) => {
-                    return Ok(Answer::Failed {
-                        sql: Some(sql),
-                        plan,
-                        problems: vec![error.to_string()],
-                        attempts: attempt + 1,
-                    });
+            } => {
+                let candidate = Candidate {
+                    sql,
+                    plan,
+                    footprint,
+                    notes,
+                };
+                let outcome = run_candidate(
+                    provider,
+                    db,
+                    &conversation,
+                    &request,
+                    candidate,
+                    attempt,
+                    on_step,
+                    cancel,
+                )
+                .await?;
+                match outcome {
+                    Ok(answer) => return Ok(answer),
+                    Err(rejected) => rejected,
                 }
-                Err(error) => (
-                    vec![format!("the database refused it: {error}")],
-                    Some(footprint),
-                ),
-            },
+            }
             Verdict::Retry {
                 problems,
                 footprint,
@@ -411,6 +465,218 @@ pub async fn ask<P: Provider>(
         conversation.add_repair(&problems, footprint.as_ref());
         attempt += 1;
     }
+}
+
+fn report_reply(
+    on_step: &(dyn Fn(Step) + Send + Sync),
+    attempt: u8,
+    reply: Option<&Reply>,
+    generated: &crate::llm::Generated,
+) {
+    on_step(Step::Reply {
+        attempt,
+        plan: reply.map_or_default(|r| r.plan.clone()),
+        sql: reply.map_or_default(|r| r.sql.clone()),
+        elapsed_ms: generated.elapsed_ms,
+        prompt_tokens: generated.prompt_tokens,
+        output_tokens: generated.output_tokens,
+    });
+}
+
+/// A query that passed the checks, waiting to run.
+struct Candidate {
+    sql: String,
+    plan: String,
+    footprint: QueryFootprint,
+    notes: Vec<String>,
+}
+
+/// What running a checked query led to: an answer for the user, or problems for a repair.
+type RunOutcome = Result<Answer, (Vec<String>, Option<QueryFootprint>)>;
+
+/// Runs the query of a reply, with a vote among extra candidates on the first attempt when the
+/// settings ask for it.
+#[allow(clippy::too_many_arguments)] // Everything the run needs; grouping them would only rename them.
+async fn run_candidate<P: Provider>(
+    provider: &P,
+    db: &Database,
+    conversation: &Conversation<'_>,
+    request: &GenerateRequest,
+    candidate: Candidate,
+    attempt: u8,
+    on_step: &(dyn Fn(Step) + Send + Sync),
+    cancel: &CancellationToken,
+) -> Result<RunOutcome, AssistError> {
+    let settings = conversation.settings;
+    if attempt == 0 && settings.candidates > 1 {
+        return vote(
+            provider,
+            db,
+            conversation,
+            request,
+            candidate,
+            on_step,
+            cancel,
+        )
+        .await;
+    }
+    let Candidate {
+        sql,
+        plan,
+        footprint,
+        notes,
+    } = candidate;
+    match execute(db, &sql, settings, on_step, cancel).await {
+        Ok(result) => Ok(Ok(answered(sql, plan, footprint, result, notes, attempt))),
+        Err(ExecError::Cancelled) => Err(AssistError::Cancelled),
+        // Asking a small model to make a slow query fast rarely works; the user decides what to
+        // do with it.
+        Err(error @ ExecError::Timeout(_)) => Ok(Ok(Answer::Failed {
+            sql: Some(sql),
+            plan,
+            problems: vec![error.to_string()],
+            attempts: attempt + 1,
+        })),
+        Err(error) => Ok(Err((
+            vec![format!("the database refused it: {error}")],
+            Some(footprint),
+        ))),
+    }
+}
+
+/// Temperature for the extra candidates: enough to vary the query, not enough to stray.
+const CANDIDATE_TEMPERATURE: f32 = 0.7;
+
+/// Writes more candidates for the same prompt, runs every one that passes the checks, and keeps
+/// the result most of them agree on. A small model that is right most of the time is right more
+/// often by majority, and its occasional odd query is outvoted. Ties go to the first candidate,
+/// written at temperature 0.
+///
+/// Returns the problems of the first candidate when no candidate runs, for the repair loop.
+async fn vote<P: Provider>(
+    provider: &P,
+    db: &Database,
+    conversation: &Conversation<'_>,
+    request: &GenerateRequest,
+    first: Candidate,
+    on_step: &(dyn Fn(Step) + Send + Sync),
+    cancel: &CancellationToken,
+) -> Result<RunOutcome, AssistError> {
+    let settings = conversation.settings;
+    let mut ran: Vec<(Candidate, QueryResult)> = Vec::new();
+    let mut first_problem = None;
+    match execute(db, &first.sql, settings, on_step, cancel).await {
+        Ok(result) => ran.push((first, result)),
+        Err(ExecError::Cancelled) => return Err(AssistError::Cancelled),
+        Err(error) => {
+            first_problem = Some((
+                vec![format!("the database refused it: {error}")],
+                Some(first.footprint),
+            ));
+        }
+    }
+
+    let total = settings.candidates.min(7);
+    for seed in 1..total {
+        let mut extra = request.clone();
+        extra.temperature = CANDIDATE_TEMPERATURE;
+        extra.seed = 7 + u32::from(seed);
+        let generated = match provider.generate(&extra, &|_| {}, cancel).await {
+            Ok(generated) => generated,
+            Err(LlmError::Cancelled) => return Err(AssistError::Cancelled),
+            // An extra candidate is a bonus: a failed one is simply not counted.
+            Err(_) => continue,
+        };
+        let Ok(reply) = settings.reply_format.parse(&generated.text) else {
+            continue;
+        };
+        if reply.sql.trim().is_empty() {
+            continue;
+        }
+        let mut warned = true;
+        let Verdict::Run {
+            sql,
+            plan,
+            footprint,
+            notes,
+        } = check(
+            conversation.schema,
+            reply,
+            settings,
+            settings.max_repair_attempts,
+            &mut warned,
+        )
+        else {
+            continue;
+        };
+        match quiet_execute(db, &sql, settings, cancel).await {
+            Ok(result) => ran.push((
+                Candidate {
+                    sql,
+                    plan,
+                    footprint,
+                    notes,
+                },
+                result,
+            )),
+            Err(ExecError::Cancelled) => return Err(AssistError::Cancelled),
+            Err(_) => {}
+        }
+    }
+
+    if ran.is_empty() {
+        return Ok(Err(first_problem.unwrap_or_else(|| {
+            (vec!["no candidate query could run".into()], None)
+        })));
+    }
+    // Candidates are grouped by what they return, not by how they are written.
+    let prints: Vec<String> = ran
+        .iter()
+        .map(|(_, r)| crate::eval::fingerprint(r))
+        .collect();
+    let mut best = 0;
+    let mut best_votes = 0;
+    for (i, print) in prints.iter().enumerate() {
+        let votes = prints.iter().filter(|p| *p == print).count();
+        if votes > best_votes {
+            best = i;
+            best_votes = votes;
+        }
+    }
+    on_step(Step::Voted {
+        candidates: u8::try_from(ran.len()).unwrap_or(u8::MAX),
+        agreeing: u8::try_from(best_votes).unwrap_or(u8::MAX),
+    });
+    let (winner, result) = ran.swap_remove(best);
+    on_step(Step::Running {
+        sql: winner.sql.clone(),
+    });
+    Ok(Ok(answered(
+        winner.sql,
+        winner.plan,
+        winner.footprint,
+        result,
+        winner.notes,
+        0,
+    )))
+}
+
+/// Runs a checked query without announcing it: extra candidates are not shown one by one.
+async fn quiet_execute(
+    db: &Database,
+    sql: &str,
+    settings: &Settings,
+    cancel: &CancellationToken,
+) -> Result<QueryResult, ExecError> {
+    let guarded = guard(
+        sql,
+        &GuardContext {
+            dialect: db.kind().dialect(),
+            max_rows: settings.max_rows,
+        },
+    )
+    .map_err(|_| ExecError::Interrupted)?;
+    exec::run(db, &guarded, settings.statement_timeout, cancel).await
 }
 
 /// Decides what a parsed reply leads to, without running anything.
@@ -533,6 +799,8 @@ fn check(
     attempt: u8,
     join_warning_retried: &mut bool,
 ) -> Verdict {
+    let mut reply = reply;
+    reply.sql = quotes::single_quote_strings(&reply.sql, schema);
     let sql = reply.sql.as_str();
     if let Err(error) = guard(
         sql,

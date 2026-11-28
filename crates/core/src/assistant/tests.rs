@@ -565,3 +565,119 @@ async fn values_notes_and_question_notes_reach_the_model() {
     );
     assert!(question.contains("2025 is a year"), "{question}");
 }
+
+#[tokio::test]
+async fn the_native_template_is_one_message_in_the_models_own_format() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.reply_format = prompt::ReplyFormat::Sql;
+    settings.native_prompt = true;
+    // Plain text, not a JSON value: what a model made for SQL answers.
+    let raw = Scripted {
+        replies: Mutex::new(vec!["SELECT COUNT(*) FROM customers".into()]),
+        seen: Mutex::new(Vec::new()),
+    };
+    let answer = ask(
+        &raw,
+        &fx.db,
+        &fx.schema,
+        &Facts::default(),
+        "how many customers",
+        &settings,
+        &|_| {},
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(answer, Answer::Query { .. }), "{answer:?}");
+
+    let request = &raw.requests()[0];
+    assert_eq!(request.format, None);
+    // One user message in the template the model was trained on: M-Schema, then the question.
+    assert_eq!(request.messages.len(), 1);
+    let text = &request.messages[0].content;
+    assert!(text.starts_with("你是一名SQLite专家"), "{text}");
+    assert!(
+        text.contains("# Table: customers\n[\n(id:INTEGER, Primary Key)"),
+        "{text}"
+    );
+    assert!(text.ends_with("how many customers\n\n```sql"), "{text}");
+    assert!(!text.contains("missing_tables"), "{text}");
+}
+
+#[tokio::test]
+async fn candidates_vote_and_the_most_agreed_result_wins() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.reply_format = prompt::ReplyFormat::Sql;
+    settings.candidates = 3;
+    // The first candidate filters by mistake; the two extra ones agree with each other.
+    let model = Scripted {
+        replies: Mutex::new(vec![
+            "SELECT COUNT(*) FROM customers".into(),
+            "SELECT COUNT(id) FROM customers".into(),
+            "SELECT COUNT(*) FROM customers WHERE id = 1".into(),
+        ]),
+        seen: Mutex::new(Vec::new()),
+    };
+    let steps = Mutex::new(Vec::new());
+    let answer = ask(
+        &model,
+        &fx.db,
+        &fx.schema,
+        &Facts::default(),
+        "how many customers",
+        &settings,
+        &|step| steps.lock().unwrap().push(step),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    let Answer::Query { sql, result, .. } = answer else {
+        panic!("expected a query, got {answer:?}")
+    };
+    assert_eq!(sql, "SELECT COUNT(id) FROM customers");
+    assert_eq!(result.rows, [[crate::exec::Cell::Number(2.0)]]);
+    assert!(steps.into_inner().unwrap().contains(&Step::Voted {
+        candidates: 3,
+        agreeing: 2
+    }));
+    let requests = model.requests();
+    assert!(requests[0].temperature < 0.01);
+    assert!(requests[1].temperature > 0.5 && requests[2].temperature > 0.5);
+    assert_ne!(requests[1].seed, requests[2].seed);
+}
+
+#[tokio::test]
+async fn by_default_a_sql_model_gets_our_rules_and_plain_sql_examples() {
+    let fx = fixture().await;
+    let mut settings = settings();
+    settings.reply_format = prompt::ReplyFormat::Sql;
+    let model = Scripted {
+        replies: Mutex::new(vec!["SELECT COUNT(*) FROM customers".into()]),
+        seen: Mutex::new(Vec::new()),
+    };
+    let answer = ask(
+        &model,
+        &fx.db,
+        &fx.schema,
+        &Facts::default(),
+        "how many customers",
+        &settings,
+        &|_| {},
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(answer, Answer::Query { .. }), "{answer:?}");
+
+    let request = &model.requests()[0];
+    assert_eq!(request.format, None);
+    assert!(
+        request.messages[0]
+            .content
+            .contains("Reply with the SQL query only")
+    );
+    assert!(request.messages[2].content.starts_with("SELECT p.name"));
+}

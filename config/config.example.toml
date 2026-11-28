@@ -24,6 +24,8 @@ max_repair_attempts = 2      # 0 to 5
 keep_alive_minutes = 10      # keeps the model in memory between questions
 use_gpu = false              # true lets Ollama use the graphics card too
 threads = 0                  # processor threads for the model; 0 = Ollama decides
+reply_format = "auto"        # auto | json | sql; auto = sql for models with "sql" in the name
+candidates = 1               # plain-SQL models: queries per question, the most agreed result wins
 
 [limits]
 max_rows = 1000              # rows returned to the UI per query

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use dblit_core::analyze;
+use dblit_core::assistant::prompt::ReplyFormat;
 use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
 use dblit_core::config::Config;
 use dblit_core::connect::Database;
@@ -35,6 +36,8 @@ pub struct Options {
     pub only: Vec<String>,
     pub repairs: Option<u8>,
     pub whole_schema: bool,
+    pub candidates: Option<u8>,
+    pub native_prompt: bool,
     pub out: Option<PathBuf>,
 }
 
@@ -124,13 +127,7 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
         threads: llm.threads,
     })?;
     let timeout = Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get()));
-    let mut settings = Settings::new(
-        llm.schema_budget_tokens.get(),
-        options.repairs.unwrap_or(llm.max_repair_attempts.get()),
-        MAX_ROWS,
-        timeout,
-    );
-    settings.whole_schema = options.whole_schema;
+    let settings = settings_for(config, options, &model, timeout);
     let facts = dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
 
     println!(
@@ -197,6 +194,23 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
         println!("details written to {}", out.display());
     }
     Ok(())
+}
+
+fn settings_for(config: &Config, options: &Options, model: &str, timeout: Duration) -> Settings {
+    let llm = &config.llm;
+    let mut settings = Settings::new(
+        llm.schema_budget_tokens.get(),
+        options.repairs.unwrap_or(llm.max_repair_attempts.get()),
+        MAX_ROWS,
+        timeout,
+    );
+    settings.reply_format = ReplyFormat::resolve(llm.reply_format, model);
+    if settings.reply_format == ReplyFormat::Sql {
+        settings.candidates = options.candidates.unwrap_or(llm.candidates).clamp(1, 7);
+        settings.native_prompt = options.native_prompt;
+    }
+    settings.whole_schema = options.whole_schema;
+    settings
 }
 
 async fn run_case(

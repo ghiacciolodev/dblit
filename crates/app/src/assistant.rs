@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use dblit_core::assistant::prompt::ReplyFormat;
 use dblit_core::assistant::{self, Answer, AssistError, Settings, Step};
 use dblit_core::config::SampleRowsPolicy;
 use dblit_core::llm::{LlmError, LocalModel, PullProgress};
@@ -139,12 +140,17 @@ pub async fn ask_assistant(
     let session = current(&state).await?;
     let schema = session.schema()?;
     let config = &state.config.config;
-    let settings = Settings::new(
+    let mut settings = Settings::new(
         config.llm.schema_budget_tokens.get(),
         config.llm.max_repair_attempts.get(),
         config.limits.max_rows.get(),
         Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get())),
     );
+    settings.reply_format =
+        ReplyFormat::resolve(config.llm.reply_format, config.llm.model.as_str());
+    if settings.reply_format == ReplyFormat::Sql {
+        settings.candidates = config.llm.candidates.clamp(1, 7);
+    }
 
     let (id, token) = state.start_assistant();
     let sink = move |step: Step| {

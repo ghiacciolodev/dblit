@@ -38,11 +38,13 @@ impl Message {
 pub struct GenerateRequest {
     pub messages: Vec<Message>,
     /// JSON schema the reply must follow. Ollama enforces it while generating, which is what
-    /// keeps a small model from answering in a format of its own.
-    pub format: serde_json::Value,
+    /// keeps a small model from answering in a format of its own. `None` for plain text.
+    pub format: Option<serde_json::Value>,
     pub max_output_tokens: u32,
     /// 0 gives the same answer to the same question; a little more helps a model out of a loop.
     pub temperature: f32,
+    /// With a temperature above 0, different seeds give different replies to the same prompt.
+    pub seed: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

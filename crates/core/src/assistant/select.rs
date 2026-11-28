@@ -60,9 +60,14 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("teacher", "docente"), ("book", "libro"), ("author", "autore"), ("loan", "prestito"),
     // Money words name no table: they point to the columns amounts are made of, which is how
     // the table with order lines gets chosen for a question about revenue.
+    // Both languages on the column side, since a question and a schema can each be in either.
     ("revenue", "prezzo"), ("revenue", "quantita"), ("fatturato", "price"), ("fatturato", "quantity"),
+    ("fatturato", "prezzo"), ("fatturato", "quantita"),
     ("spent", "prezzo"), ("speso", "price"), ("spesa", "price"), ("incasso", "price"),
-    ("sold", "quantita"), ("venduti", "quantity"), ("pezzi", "quantity"),
+    ("speso", "prezzo"), ("spesa", "prezzo"), ("incasso", "prezzo"), ("spent", "quantita"),
+    ("speso", "quantita"),
+    ("sold", "quantita"), ("venduti", "quantity"), ("pezzi", "quantity"), ("venduti", "quantita"),
+    ("pezzi", "quantita"),
 ];
 
 /// The tables to show the model, most relevant first, as positions in `schema.tables`.
@@ -77,39 +82,7 @@ pub fn choose(
     holding_values: &[usize],
 ) -> Vec<usize> {
     let max_tables = max_tables.max(1);
-    let words = question_words(question);
-    let mut scored: Vec<(usize, u32)> = schema
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(i, table)| {
-            let table_parts = name_parts(&table.name);
-            let column_parts: Vec<Vec<String>> =
-                table.columns.iter().map(|c| name_parts(&c.name)).collect();
-            let score = words
-                .iter()
-                .map(|word| {
-                    if table_parts.iter().any(|p| similar(word, p)) {
-                        TABLE_MATCH
-                    } else if column_parts.iter().flatten().any(|p| similar(word, p)) {
-                        COLUMN_MATCH
-                    } else {
-                        0
-                    }
-                })
-                .sum::<u32>();
-            let named_value = if holding_values.contains(&i) {
-                TABLE_MATCH
-            } else {
-                0
-            };
-            (i, score + named_value)
-        })
-        .filter(|&(_, score)| score > 0)
-        .collect();
-    // Stable sort: equal scores keep schema order, so the choice is deterministic.
-    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
-
+    let scored = scores(schema, question, holding_values);
     let graph = Graph::new(schema);
     let mut chosen: Vec<usize> = scored.iter().map(|&(i, _)| i).take(max_tables).collect();
     if chosen.is_empty() {
@@ -131,6 +104,215 @@ pub fn choose(
         }
     }
     chosen
+}
+
+/// The joins that link the question's tables, written out in full:
+///
+/// ```text
+/// To link clienti and paesi: clienti JOIN citta ON clienti.id_citta = citta.id
+/// JOIN paesi ON citta.codice_paese = paesi.codice.
+/// ```
+///
+/// Small models skip intermediate tables and use half of a composite key when they have to
+/// assemble the path from relations scattered over the schema; a clause to copy removes both
+/// mistakes. Only such paths are written: a note about two directly linked tables made the model
+/// join them even when the question needed one, which cost more than it fixed. Paths go through
+/// `allowed` tables only, the ones the model sees.
+#[must_use]
+pub fn join_paths(schema: &Schema, core: &[usize], allowed: &[usize]) -> Vec<String> {
+    let Some((&first, rest)) = core.split_first() else {
+        return Vec::new();
+    };
+    let links = links(schema, allowed);
+    let mut notes = Vec::new();
+    let mut linked = vec![first];
+    for &table in rest {
+        if linked.contains(&table) {
+            continue;
+        }
+        let Some(steps) = shortest_link(&links, &linked, table) else {
+            continue;
+        };
+        for step in &steps {
+            if !linked.contains(&step.to) {
+                linked.push(step.to);
+            }
+        }
+        let composite = steps
+            .iter()
+            .any(|s| schema.relations[s.relation].from_columns.len() > 1);
+        if steps.len() < 2 && !composite {
+            continue;
+        }
+        let start = steps.first().map_or(table, |s| s.from);
+        let mut clause = super::context::sql_name(schema.dialect, &schema.tables[start]);
+        for step in &steps {
+            clause.push_str(&join_clause(schema, step));
+        }
+        notes.push(format!(
+            "To link {} and {}: {clause}.",
+            schema.tables[start].name, schema.tables[table].name
+        ));
+    }
+    notes
+}
+
+/// One hop of a join path: from a table already in the query to the next one, through a
+/// relation in either direction.
+struct Step {
+    from: usize,
+    to: usize,
+    relation: usize,
+}
+
+/// For each allowed table, its neighbours with the relation that links them.
+fn links(schema: &Schema, allowed: &[usize]) -> HashMap<usize, Vec<(usize, usize)>> {
+    let position = |id: &str| schema.tables.iter().position(|t| t.id == id);
+    let mut links: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (r, relation) in schema.relations.iter().enumerate() {
+        let (Some(a), Some(b)) = (position(&relation.from_table), position(&relation.to_table))
+        else {
+            continue;
+        };
+        if a == b || !allowed.contains(&a) || !allowed.contains(&b) {
+            continue;
+        }
+        links.entry(a).or_default().push((b, r));
+        links.entry(b).or_default().push((a, r));
+    }
+    links
+}
+
+/// The fewest hops from any table in `from` to `to`, in order from the linked side.
+fn shortest_link(
+    links: &HashMap<usize, Vec<(usize, usize)>>,
+    from: &[usize],
+    to: usize,
+) -> Option<Vec<Step>> {
+    let mut previous: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut queue: VecDeque<usize> = from.iter().copied().collect();
+    let mut seen: HashSet<usize> = from.iter().copied().collect();
+    while let Some(node) = queue.pop_front() {
+        if node == to {
+            let mut steps = Vec::new();
+            let mut current = to;
+            while let Some(&(parent, relation)) = previous.get(&current) {
+                steps.push(Step {
+                    from: parent,
+                    to: current,
+                    relation,
+                });
+                current = parent;
+            }
+            steps.reverse();
+            return Some(steps);
+        }
+        for &(next, relation) in links.get(&node).into_iter().flatten() {
+            if seen.insert(next) {
+                previous.insert(next, (node, relation));
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+/// ` JOIN <to> ON <from>.a = <to>.b [AND ...]`, every column pair of the relation.
+fn join_clause(schema: &Schema, step: &Step) -> String {
+    let dialect = schema.dialect;
+    let relation = &schema.relations[step.relation];
+    let from = &schema.tables[step.from];
+    let to = &schema.tables[step.to];
+    // The relation may point either way along the step.
+    let (from_columns, to_columns) = if relation.from_table == from.id {
+        (&relation.from_columns, &relation.to_columns)
+    } else {
+        (&relation.to_columns, &relation.from_columns)
+    };
+    let from_name = super::context::sql_name(dialect, from);
+    let to_name = super::context::sql_name(dialect, to);
+    let pairs: Vec<String> = from_columns
+        .iter()
+        .zip(to_columns)
+        .map(|(a, b)| {
+            format!(
+                "{from_name}.{} = {to_name}.{}",
+                super::context::quote(dialect, a),
+                super::context::quote(dialect, b)
+            )
+        })
+        .collect();
+    format!(" JOIN {to_name} ON {}", pairs.join(" AND "))
+}
+
+/// The tables the question is about: named by a word of it, or holding a value it names. Tables
+/// matched through columns are not: counting them made the model join tables it did not need.
+#[must_use]
+pub fn core_tables(schema: &Schema, question: &str, holding_values: &[usize]) -> Vec<usize> {
+    scores(schema, question, holding_values)
+        .into_iter()
+        .filter(|&(_, score)| score >= TABLE_MATCH)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Column name parts shared by this many tables say nothing about which table a question means:
+/// "nome", "id" and "data" are everywhere.
+const COMMON_COLUMN_TABLES: usize = 3;
+
+/// Tables with a positive score, best first; equal scores keep schema order, so the choice is
+/// deterministic.
+fn scores(schema: &Schema, question: &str, holding_values: &[usize]) -> Vec<(usize, u32)> {
+    let words = question_words(question);
+    let mut tables_with_part: HashMap<String, usize> = HashMap::new();
+    for table in &schema.tables {
+        let parts: HashSet<String> = table
+            .columns
+            .iter()
+            .flat_map(|c| name_parts(&c.name))
+            .collect();
+        for part in parts {
+            *tables_with_part.entry(part).or_default() += 1;
+        }
+    }
+    let distinctive =
+        |part: &String| tables_with_part.get(part).copied().unwrap_or(0) < COMMON_COLUMN_TABLES;
+
+    let mut scored: Vec<(usize, u32)> = schema
+        .tables
+        .iter()
+        .enumerate()
+        .map(|(i, table)| {
+            let table_parts = name_parts(&table.name);
+            let column_parts: Vec<String> = table
+                .columns
+                .iter()
+                .flat_map(|c| name_parts(&c.name))
+                .filter(distinctive)
+                .collect();
+            let score = words
+                .iter()
+                .map(|word| {
+                    if table_parts.iter().any(|p| similar(word, p)) {
+                        TABLE_MATCH
+                    } else if column_parts.iter().any(|p| similar(word, p)) {
+                        COLUMN_MATCH
+                    } else {
+                        0
+                    }
+                })
+                .sum::<u32>();
+            let named_value = if holding_values.contains(&i) {
+                TABLE_MATCH
+            } else {
+                0
+            };
+            (i, score + named_value)
+        })
+        .filter(|&(_, score)| score > 0)
+        .collect();
+    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+    scored
 }
 
 /// Adds the tables on the shortest relation path between each matched table and the ones before
@@ -307,6 +489,74 @@ fn similar(word: &str, part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shop() -> Schema {
+        use crate::schema::{Column, Relation, RelationSource, Table, TableKind};
+        let table = |name: &str, columns: &[&str]| Table {
+            id: name.into(),
+            namespace: None,
+            name: name.into(),
+            kind: TableKind::Table,
+            columns: columns
+                .iter()
+                .map(|c| Column {
+                    name: (*c).into(),
+                    data_type: "INTEGER".into(),
+                    nullable: true,
+                })
+                .collect(),
+            primary_key: vec!["id".into()],
+            indexes: Vec::new(),
+            estimated_rows: None,
+            definition: None,
+        };
+        let relation = |from: &str, fc: &[&str], to: &str, tc: &[&str]| Relation {
+            from_table: from.into(),
+            from_columns: fc.iter().map(|c| (*c).to_string()).collect(),
+            to_table: to.into(),
+            to_columns: tc.iter().map(|c| (*c).to_string()).collect(),
+            source: RelationSource::Declared,
+            confidence: None,
+        };
+        Schema {
+            dialect: crate::dialect::Dialect::Sqlite,
+            tables: vec![
+                table("customers", &["id", "name"]),
+                table("orders", &["id", "customer_id"]),
+                table("lines", &["order_id", "line", "quantity"]),
+                table("returns", &["id", "order_id", "line"]),
+            ],
+            relations: vec![
+                relation("orders", &["customer_id"], "customers", &["id"]),
+                relation("lines", &["order_id"], "orders", &["id"]),
+                relation(
+                    "returns",
+                    &["order_id", "line"],
+                    "lines",
+                    &["order_id", "line"],
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn join_paths_are_written_in_full_with_every_key_column() {
+        let schema = shop();
+        let all: Vec<usize> = (0..4).collect();
+        assert_eq!(
+            join_paths(&schema, &[0, 3], &all),
+            [
+                "To link customers and returns: customers JOIN orders ON customers.id = orders.customer_id JOIN lines ON orders.id = lines.order_id JOIN returns ON lines.order_id = returns.order_id AND lines.line = returns.line."
+            ]
+        );
+        // A path through a table the model does not see is not given.
+        assert_eq!(join_paths(&schema, &[0, 3], &[0, 2, 3]).len(), 0);
+        // One table needs no join, and neither do two linked by a simple key.
+        assert_eq!(join_paths(&schema, &[1], &all).len(), 0);
+        assert_eq!(join_paths(&schema, &[0, 1], &all).len(), 0);
+        // A composite key is written even between neighbours.
+        assert_eq!(join_paths(&schema, &[2, 3], &all).len(), 1);
+    }
 
     #[test]
     fn words_match_across_endings() {

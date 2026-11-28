@@ -96,6 +96,23 @@ pub struct Llm {
     pub use_gpu: bool,
     /// Processor threads for the model; 0 lets Ollama decide. Fewer threads run cooler and slower.
     pub threads: u32,
+    /// How the model answers: JSON with a plan, or the SQL alone. `auto` picks SQL for models
+    /// whose name contains "sql", which are trained to answer that way.
+    pub reply_format: ReplyFormatSetting,
+    /// Queries written per question by models that answer in plain SQL, from 1 to 7. They are
+    /// all run and the result most of them agree on wins; extra ones cost a second or two each.
+    /// 1 by default: on our questions the candidates agreed even when wrong.
+    pub candidates: u8,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum ReplyFormatSetting {
+    #[default]
+    Auto,
+    Json,
+    Sql,
 }
 
 impl Default for Llm {
@@ -111,6 +128,8 @@ impl Default for Llm {
             keep_alive_minutes: 10,
             use_gpu: false,
             threads: 0,
+            reply_format: ReplyFormatSetting::Auto,
+            candidates: 1,
         }
     }
 }

@@ -34,6 +34,8 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
         keep_alive_minutes: 10,
         use_gpu: false,
         threads: 0,
+        reply_format: 'auto',
+        candidates: 1,
       },
       limits: {
         max_rows: 1000,

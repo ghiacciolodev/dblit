@@ -225,9 +225,27 @@ fn column_remark(note: Option<&str>, facts: Option<&ColumnFacts>) -> String {
             }
         } else if let Some(example) = &facts.example {
             parts.push(format!("written like {example}"));
+            if day_first(example) {
+                // Small models filter years with LIKE '2025%' out of habit, which never matches
+                // a day-first date; saying where the year sits is what makes them notice.
+                parts.push("day/month/year: the year is the last 4 characters".into());
+            }
         }
     }
     parts.join("; ")
+}
+
+/// `'25/03/2025'` or `'25-03-2025'`: dates that start with the day, not the year.
+pub(crate) fn day_first(literal: &str) -> bool {
+    let text = literal.trim_matches('\'');
+    let bytes = text.as_bytes();
+    text.len() == 10
+        && bytes[2] == bytes[5]
+        && matches!(bytes[2], b'/' | b'-' | b'.')
+        && text
+            .chars()
+            .enumerate()
+            .all(|(i, c)| i == 2 || i == 5 || c.is_ascii_digit())
 }
 
 /// Notes may span lines; the schema has one line per column.
@@ -282,7 +300,7 @@ mod tests {
         };
         assert_eq!(
             column_remark(None, Some(&date)),
-            "written like '15/03/2025'"
+            "written like '15/03/2025'; day/month/year: the year is the last 4 characters"
         );
         let many = ColumnFacts {
             values: (1..=20).map(|n| n.to_string()).collect(),

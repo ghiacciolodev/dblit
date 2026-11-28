@@ -6,17 +6,27 @@
 //! failed in the evaluation: comparing with a listed value, grouping by key and name (two
 //! products can share a name), and averaging per item through a subquery.
 
-use serde::Serialize;
-
 use super::context::{quote, sql_name};
 use super::facts::Facts;
+use super::prompt::ReplyFormat;
 use crate::schema::{Relation, RelationSource, Schema, Table, TableKind};
 
-/// A question and the reply the model should give to it, as JSON text.
+/// A question and the answer the model should give to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Example {
     pub question: String,
-    pub reply: String,
+    pub tables: Vec<String>,
+    pub plan: String,
+    pub sql: String,
+}
+
+impl Example {
+    /// The answer as the model must write it in `format`.
+    #[must_use]
+    pub fn reply(&self, format: ReplyFormat) -> String {
+        let tables: Vec<&str> = self.tables.iter().map(String::as_str).collect();
+        format.example(&tables, &self.plan, &self.sql)
+    }
 }
 
 /// Up to three examples, built from `preferred` tables first so they look like the question at
@@ -48,26 +58,13 @@ pub fn build(schema: &Schema, facts: &Facts, preferred: &[usize]) -> Vec<Example
     examples
 }
 
-/// The reply's fields in the order the model generates them: the examples teach that order,
-/// and a JSON object built with `json!` would sort the keys alphabetically.
-#[derive(Serialize)]
-struct Reply<'a> {
-    tables: Vec<&'a str>,
-    plan: &'a str,
-    sql: &'a str,
-    missing_tables: [&'a str; 0],
-    question: &'a str,
-}
-
-fn reply(tables: &[&Table], plan: &str, sql: &str) -> String {
-    serde_json::to_string(&Reply {
-        tables: tables.iter().map(|t| t.name.as_str()).collect(),
+fn example(question: String, tables: &[&Table], plan: String, sql: String) -> Example {
+    Example {
+        question,
+        tables: tables.iter().map(|t| t.name.clone()).collect(),
         plan,
         sql,
-        missing_tables: [],
-        question: "",
-    })
-    .unwrap_or_default()
+    }
 }
 
 /// "How many orders have channel 'web'?" on the first text code list found.
@@ -87,17 +84,15 @@ fn value_filter(schema: &Schema, facts: &Facts, order: &[&Table]) -> Option<Exam
             };
             let name = sql_name(schema.dialect, table);
             let col = quote(schema.dialect, &column.name);
-            return Some(Example {
-                question: format!("How many {} have {} {}?", table.name, column.name, value),
-                reply: reply(
-                    &[table],
-                    &format!(
-                        "Count the rows of {} whose {} is {value}.",
-                        table.name, column.name
-                    ),
-                    &format!("SELECT COUNT(*) FROM {name} WHERE {col} = {value}"),
+            return Some(example(
+                format!("How many {} have {} {}?", table.name, column.name, value),
+                &[table],
+                format!(
+                    "Count the rows of {} whose {} is {value}.",
+                    table.name, column.name
                 ),
-            });
+                format!("SELECT COUNT(*) FROM {name} WHERE {col} = {value}"),
+            ));
         }
     }
     None
@@ -170,24 +165,22 @@ fn count_per_parent(
     let fk = quote(d, &relation.from_columns[0]);
     let pk = quote(d, &relation.to_columns[0]);
     let label_sql = quote(d, label);
-    Example {
-        question: format!(
+    example(
+        format!(
             "How many {} are there for each {}?",
             child.name, parent.name
         ),
-        reply: reply(
-            &[child, parent],
-            &format!(
-                "Join {} to {}, count per {}; group by its key too, since two rows can share a {label}.",
-                child.name, parent.name, parent.name
-            ),
-            &format!(
-                "SELECT p.{label_sql}, COUNT(*) AS n FROM {} c JOIN {} p ON c.{fk} = p.{pk} GROUP BY p.{pk}, p.{label_sql} ORDER BY n DESC",
-                sql_name(d, child),
-                sql_name(d, parent)
-            ),
+        &[child, parent],
+        format!(
+            "Join {} to {}, count per {}; group by its key too, since two rows can share a {label}.",
+            child.name, parent.name, parent.name
         ),
-    }
+        format!(
+            "SELECT p.{label_sql}, COUNT(*) AS n FROM {} c JOIN {} p ON c.{fk} = p.{pk} GROUP BY p.{pk}, p.{label_sql} ORDER BY n DESC",
+            sql_name(d, child),
+            sql_name(d, parent)
+        ),
+    )
 }
 
 fn average_per_parent(
@@ -198,23 +191,21 @@ fn average_per_parent(
 ) -> Example {
     let d = schema.dialect;
     let fk = quote(d, &relation.from_columns[0]);
-    Example {
-        question: format!(
+    example(
+        format!(
             "On average, how many {} does each {} have?",
             child.name, parent.name
         ),
-        reply: reply(
-            &[child],
-            &format!(
-                "Count {} per {} in a subquery, then average the counts.",
-                child.name, parent.name
-            ),
-            &format!(
-                "SELECT AVG(n) FROM (SELECT c.{fk}, COUNT(*) AS n FROM {} c GROUP BY c.{fk}) AS counts",
-                sql_name(d, child)
-            ),
+        &[child],
+        format!(
+            "Count {} per {} in a subquery, then average the counts.",
+            child.name, parent.name
         ),
-    }
+        format!(
+            "SELECT AVG(n) FROM (SELECT c.{fk}, COUNT(*) AS n FROM {} c GROUP BY c.{fk}) AS counts",
+            sql_name(d, child)
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -247,19 +238,22 @@ mod tests {
         assert_eq!(examples.len(), 3, "{examples:?}");
         assert!(examples[0].question.contains("customers"), "{examples:?}");
         assert!(
-            examples[1].reply.contains("GROUP BY p.id, p.name"),
+            examples[1].sql.contains("GROUP BY p.id, p.name"),
             "{examples:?}"
         );
         assert!(
-            examples[2].reply.contains("AVG(n) FROM (SELECT"),
+            examples[2].sql.contains("AVG(n) FROM (SELECT"),
             "{examples:?}"
         );
         assert!(
-            examples[0].reply.starts_with(r#"{"tables":["#),
+            examples[0]
+                .reply(ReplyFormat::Json)
+                .starts_with(r#"{"tables":["#),
             "{examples:?}"
         );
         for example in &examples {
-            let parsed = parse_reply(&example.reply).unwrap();
+            let parsed = parse_reply(&example.reply(ReplyFormat::Json)).unwrap();
+            assert_eq!(example.reply(ReplyFormat::Sql), parsed.sql);
             let checked = guard(
                 &parsed.sql,
                 &GuardContext {

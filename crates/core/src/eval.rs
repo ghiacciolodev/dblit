@@ -101,6 +101,19 @@ fn key(cell: &Cell) -> String {
     }
 }
 
+/// The rows of a result as one comparable text, in any order: two queries that return the same
+/// rows get the same fingerprint, whatever their row order or number formatting.
+#[must_use]
+pub fn fingerprint(result: &QueryResult) -> String {
+    let mut rows: Vec<String> = result
+        .rows
+        .iter()
+        .map(|row| row.iter().map(key).collect::<Vec<_>>().join("\u{1f}"))
+        .collect();
+    rows.sort_unstable();
+    rows.join("\u{1e}")
+}
+
 fn column(result: &QueryResult, index: usize) -> Vec<String> {
     result
         .rows

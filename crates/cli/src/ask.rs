@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use dblit_core::assistant::prompt::ReplyFormat;
 use dblit_core::assistant::{self, Answer, Settings, Step};
 use dblit_core::config::Config;
 use dblit_core::connect::Database;
@@ -39,12 +40,16 @@ pub async fn run(
         use_gpu: llm.use_gpu,
         threads: llm.threads,
     })?;
-    let settings = Settings::new(
+    let mut settings = Settings::new(
         llm.schema_budget_tokens.get(),
         llm.max_repair_attempts.get(),
         config.limits.max_rows.get(),
         Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get())),
     );
+    settings.reply_format = ReplyFormat::resolve(llm.reply_format, &model);
+    if settings.reply_format == ReplyFormat::Sql {
+        settings.candidates = llm.candidates.clamp(1, 7);
+    }
 
     let facts = dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await;
     if dry_run {
@@ -185,6 +190,10 @@ fn print_step(step: Step) {
             }
         }
         Step::Writing { .. } | Step::ReadingValues => {}
+        Step::Voted {
+            candidates,
+            agreeing,
+        } => eprintln!("  {agreeing} of {candidates} candidate queries agree"),
         Step::Reply {
             sql,
             elapsed_ms,

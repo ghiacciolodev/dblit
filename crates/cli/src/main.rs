@@ -56,6 +56,13 @@ enum Command {
         /// Send every table to the model instead of the ones chosen by name.
         #[arg(long)]
         whole_schema: bool,
+        /// Candidate queries per question for plain-SQL models, instead of `llm.candidates`.
+        #[arg(long)]
+        candidates: Option<u8>,
+        /// For plain-SQL models, use the model's own template (M-Schema) instead of dblit's
+        /// rules and examples, to compare the two.
+        #[arg(long)]
+        native_prompt: bool,
         /// Write every answer, timing and table choice to this JSON file.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -134,6 +141,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             only,
             repairs,
             whole_schema,
+            candidates,
+            native_prompt,
             out,
         } => {
             let loaded = config::load(&paths.config_file);
@@ -145,6 +154,8 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
                 only: only.clone(),
                 repairs: *repairs,
                 whole_schema: *whole_schema,
+                candidates: *candidates,
+                native_prompt: *native_prompt,
                 out: out.clone(),
             };
             tokio::runtime::Runtime::new()?.block_on(eval::run(&loaded.config, &options))?;

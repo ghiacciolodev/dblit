@@ -138,6 +138,33 @@ impl Facts {
             .insert((table_id.to_owned(), column.to_lowercase()), facts);
     }
 
+    /// Columns whose text dates start with the day (`25/03/2025`), as (table id, column).
+    #[must_use]
+    pub fn day_first_dates(&self) -> Vec<(String, String)> {
+        self.text_dates()
+            .into_iter()
+            .filter(|(_, _, day_first)| *day_first)
+            .map(|(table, column, _)| (table, column))
+            .collect()
+    }
+
+    /// Columns holding dates as text, as (table id, column, written day first), sorted.
+    #[must_use]
+    pub fn text_dates(&self) -> Vec<(String, String, bool)> {
+        let mut found: Vec<(String, String, bool)> = self
+            .columns
+            .iter()
+            .filter_map(|((table, column), f)| {
+                let example = f.example.as_deref()?;
+                let day_first = super::context::day_first(example);
+                let year_first = year_first(example);
+                (day_first || year_first).then(|| (table.clone(), column.clone(), day_first))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
     /// Text values of code lists that appear in the question, longest first so `Monaco di
     /// Baviera` wins over a shorter value inside it.
     #[must_use]
@@ -173,6 +200,19 @@ impl Facts {
         });
         hits
     }
+}
+
+/// `'2025-03-31'`, possibly followed by a time: dates that start with the year.
+fn year_first(literal: &str) -> bool {
+    let text = literal.trim_matches('\'');
+    let bytes = text.as_bytes();
+    bytes.len() >= 10
+        && bytes[4] == bytes[7]
+        && matches!(bytes[4], b'-' | b'/' | b'.')
+        && text[..10]
+            .chars()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
 /// Lower case with punctuation turned into spaces, so `Milano?` and `"Milano"` match `milano`.

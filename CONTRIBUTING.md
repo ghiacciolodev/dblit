@@ -27,8 +27,11 @@ Run `just` to list them. The ones you need most:
 ## The assistant and its evaluation
 
 The assistant runs a local model through [Ollama](https://ollama.com). Install it, then
-`ollama pull qwen3:4b` (about 2.5 GB, around 4 GB of RAM while loaded). By default the model runs
-on the processor only (`llm.use_gpu = false`); `llm.threads` lowers the load further.
+`ollama pull hf.co/mradermacher/XiYanSQL-QwenCoder-3B-2504-GGUF:Q4_K_M` (XiYan SQL 3B, 1.9 GB, about 2.4 GB of RAM while loaded; the
+assistant panel can also download it). It was the best small model on the evaluation: 50 of 57
+with the notes, against 41 for `qwen3:4b`, which still works with `llm.model = "qwen3:4b"`. By
+default the model runs on the processor only (`llm.use_gpu = false`); `llm.threads` lowers the
+load further.
 
 A model API with a key can be used instead: `llm.provider = "api"` and `[llm.api]` in the
 configuration, or the Model section of the assistant panel. `llm.api.service` picks the service:

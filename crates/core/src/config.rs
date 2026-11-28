@@ -325,8 +325,11 @@ impl Default for Llm {
             provider: ProviderKind::Local,
             api: ApiLlm::default(),
             url: HttpUrl("http://127.0.0.1:11434".into()),
-            // Picked for an ordinary PC without a usable GPU: about 2.5 GB of RAM at Q4.
-            model: ModelName("qwen3:4b".into()),
+            // The best small model on the evaluation, on the processor only: XiYan SQL 3B, a
+            // Qwen2.5-Coder fine-tuned for text to SQL, 50 of 57 with the notes against 41 for
+            // Qwen3 4B, at 1.9 GB on disk and about 2.4 GB of RAM. It answers in plain SQL, which
+            // `reply_format = "auto"` picks from the "sql" in its name.
+            model: ModelName("hf.co/mradermacher/XiYanSQL-QwenCoder-3B-2504-GGUF:Q4_K_M".into()),
             describe_model: String::new(),
             context_tokens: ContextTokens(8192),
             schema_budget_tokens: NonZeroU32::new(4000).unwrap_or(NonZeroU32::MIN),

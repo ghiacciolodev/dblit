@@ -142,6 +142,23 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
         .map(|_| ());
     assert!(tables.is_ok(), "the diagram drew no table");
 
+    // Every <style> Angular inserts for a component applies. The policy can refuse them while
+    // the app still works, showing bare HTML; no unit test sees that.
+    let refused = client
+        .execute(
+            "const applied = Array.from(document.styleSheets)
+                 .filter(s => s.ownerNode?.tagName === 'STYLE').length;
+             return document.querySelectorAll('style').length - applied;",
+            vec![],
+        )
+        .await
+        .expect("count the styles");
+    assert_eq!(
+        refused,
+        serde_json::json!(0),
+        "component styles were refused"
+    );
+
     // A query typed in the editor runs, read-only, and its rows show.
     let editor = client
         .wait()
@@ -209,5 +226,20 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
     assert!(refused.contains("Non eseguita"), "{refused}");
     assert!(refused.contains("solo query che leggono dati"), "{refused}");
 
+    client.close().await.expect("close the session");
+}
+
+/// Saves what the window shows, with the sample open, as a PNG: for checking the look of a build
+/// without a person at the screen, and later for the README. `E2E_SCREENSHOT` is the file.
+#[tokio::test]
+#[ignore = "writes a picture; run with --ignored"]
+async fn screenshot() {
+    let out = std::env::var("E2E_SCREENSHOT").expect("set E2E_SCREENSHOT to a .png path");
+    let (_driver, client) = start().await;
+    text_of(&client, "header .db").await;
+    // The diagram lays itself out after the schema arrives.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let png = client.screenshot().await.expect("take the screenshot");
+    std::fs::write(&out, png).expect("write the screenshot");
     client.close().await.expect("close the session");
 }

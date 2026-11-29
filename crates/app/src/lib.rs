@@ -376,6 +376,14 @@ mod tests {
         assert_eq!(csp["frame-ancestors"], "'none'");
         assert_eq!(security["freezePrototype"], true);
         assert_eq!(conf["app"]["withGlobalTauri"], false);
+        // Tauri adds a nonce to the policy for the assets it serves, and a browser that sees a
+        // nonce in style-src ignores 'unsafe-inline': every <style> Angular inserts for its
+        // components is then refused and the window shows bare HTML (`just dev` does not show
+        // it). style-src is kept as written; script-src keeps Tauri's nonces and hashes.
+        assert_eq!(
+            security["dangerousDisableAssetCspModification"],
+            serde_json::json!(["style-src"])
+        );
         let all = csp.to_string();
         for loose in ["unsafe-eval", "http:", "https:", "*", "blob:"] {
             let allowed_ipc = loose == "http:" && all.matches("http:").count() == 1;

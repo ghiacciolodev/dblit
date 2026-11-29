@@ -13,6 +13,7 @@
     "windows": [],
     "security": {
       "freezePrototype": true,
+      "dangerousDisableAssetCspModification": ["style-src"],
       "csp": {
         "default-src": "'self'",
         "script-src": "'self'",

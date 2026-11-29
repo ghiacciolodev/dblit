@@ -149,6 +149,43 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
         .map(|_| ());
     assert!(tables.is_ok(), "the diagram drew no table");
 
+    // The divider before the assistant moves with the keyboard and comes back on double click.
+    // Measured after the next frame, once Angular has applied the new grid.
+    let width = |client: Client| async move {
+        client
+            .execute_async(
+                "const done = arguments[arguments.length - 1];
+                 requestAnimationFrame(() => requestAnimationFrame(() =>
+                   done(document.querySelector('aside.assistant').getBoundingClientRect().width)));",
+                vec![],
+            )
+            .await
+            .expect("measure the assistant")
+            .as_f64()
+            .unwrap_or_default()
+    };
+    let before = width(client.clone()).await;
+    let divider = client
+        .find(Locator::Css("app-splitter.split-side"))
+        .await
+        .expect("no divider before the assistant");
+    divider
+        .send_keys(&char::from(fantoccini::key::Key::Left).to_string())
+        .await
+        .expect("move the divider");
+    let wider = width(client.clone()).await;
+    assert!(wider > before + 10.0, "{before} -> {wider}");
+    client
+        .execute(
+            "document.querySelector('app-splitter.split-side')
+                 .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));",
+            vec![],
+        )
+        .await
+        .expect("double click the divider");
+    let back = width(client.clone()).await;
+    assert!((back - before).abs() < 1.0, "{before} -> {back}");
+
     // Every <style> Angular inserts for a component applies. The policy can refuse them while
     // the app still works, showing bare HTML; no unit test sees that.
     let refused = client

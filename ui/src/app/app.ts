@@ -14,6 +14,7 @@ import {
 
 import { AppStore } from './core/app.store';
 import { AssistantStore } from './core/assistant.store';
+import { DEFAULT_LAYOUT, LayoutStore } from './core/layout.store';
 import { COMMANDS } from './core/ipc/commands';
 import { Language, Theme, errorMessage } from './core/ipc/types';
 import { SessionStore } from './core/session.store';
@@ -26,6 +27,7 @@ import { SchemaDiagram } from './features/schema-diagram/schema-diagram';
 import { SqlEditor } from './features/sql-editor/sql-editor';
 import { Icon } from './shared/icon';
 import { MenuBar, MenuEntry, MenuModel } from './shared/menu';
+import { Splitter } from './shared/splitter';
 
 @Component({
   selector: 'app-root',
@@ -38,6 +40,7 @@ import { MenuBar, MenuEntry, MenuModel } from './shared/menu';
     AssistantPanel,
     MenuBar,
     Icon,
+    Splitter,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -57,6 +60,21 @@ export class App implements OnInit {
   protected readonly tab = signal<'results' | 'history'>('results');
   /** The assistant panel can step aside for more room (View menu). */
   protected readonly showAssistant = signal(true);
+
+  protected readonly panels = inject(LayoutStore);
+  protected readonly defaults = DEFAULT_LAYOUT;
+  private readonly workspace = viewChild<ElementRef<HTMLElement>>('workspace');
+
+  /** The grid tracks: panels in fractions or pixels, 8px for each divider between them. */
+  protected readonly columns = computed(() => {
+    const { editor, assistant } = this.panels.layout();
+    const lower = `minmax(0, ${editor}fr) 8px minmax(0, ${1 - editor}fr)`;
+    return this.showAssistant() ? `${lower} 8px ${assistant}px` : lower;
+  });
+  protected readonly rows = computed(() => {
+    const { diagram } = this.panels.layout();
+    return `minmax(0, ${diagram}fr) 8px minmax(0, ${1 - diagram}fr)`;
+  });
 
   private readonly menuBar = viewChild(MenuBar);
   private readonly shortcutsDialog = viewChild<ElementRef<HTMLDialogElement>>('shortcuts');
@@ -177,6 +195,9 @@ export class App implements OnInit {
           item($localize`:@@diagram.reset:Reset layout`, run('diagram.resetLayout'), {
             disabled: !has('diagram.resetLayout') || this.session.positions().size === 0,
           }),
+          item($localize`:@@menu.resetPanels:Reset panel sizes`, () => this.panels.reset(), {
+            disabled: !open,
+          }),
           separator,
           heading($localize`:@@menu.appearance:Appearance`),
           ...themes.map(([value, label]) =>
@@ -251,6 +272,45 @@ export class App implements OnInit {
     } else if (event.key === 'Escape' && this.session.running()) {
       void this.session.cancel();
     }
+  }
+
+  protected percent(share: number): number {
+    return Math.round(share * 100);
+  }
+
+  /** The workspace's inner size, without its padding and the dividers. */
+  private room(): { width: number; height: number } {
+    const el = this.workspace()?.nativeElement;
+    if (!el) {
+      return { width: 0, height: 0 };
+    }
+    const style = getComputedStyle(el);
+    const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    return { width: el.clientWidth - padX, height: el.clientHeight - padY - 8 };
+  }
+
+  protected resizeDiagram(dy: number): void {
+    const { height } = this.room();
+    if (height > 0) {
+      this.panels.set({ diagram: this.panels.layout().diagram + dy / height });
+    }
+  }
+
+  protected resizeEditor(dx: number): void {
+    const { width } = this.room();
+    const side = this.showAssistant() ? this.panels.layout().assistant + 8 : 0;
+    const lower = width - side - 8;
+    if (lower > 0) {
+      this.panels.set({ editor: this.panels.layout().editor + dx / lower });
+    }
+  }
+
+  /** Dragging the divider left widens the assistant; it never takes more than half the room. */
+  protected resizeAssistant(dx: number): void {
+    const { width } = this.room();
+    const next = this.panels.layout().assistant - dx;
+    this.panels.set({ assistant: width > 0 ? Math.min(next, width / 2) : next });
   }
 
   protected openDialog(which: 'shortcuts' | 'about'): void {

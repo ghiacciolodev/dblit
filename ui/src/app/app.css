@@ -108,25 +108,36 @@
   color: var(--text-muted);
 }
 
-/* The work: four cards on the window's tone, the assistant on the right when shown. */
+/* The work: four cards on the window's tone, the assistant on the right when shown. The track
+   sizes come from the layout store (see App), the dividers sit in the 8px tracks between. */
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(19rem, 23rem);
-  grid-template-rows: minmax(12rem, 1fr) minmax(15rem, 42%);
   grid-template-areas:
-    'diagram diagram assistant'
-    'editor output assistant';
-  gap: 0.5rem;
+    'diagram diagram diagram rail assistant'
+    'rows rows rows rail assistant'
+    'editor cols output rail assistant';
   min-height: 0;
   padding: 0.5rem;
 }
 
 .workspace.solo {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-areas:
-    'diagram diagram'
-    'editor output';
+    'diagram diagram diagram'
+    'rows rows rows'
+    'editor cols output';
+}
+
+.split-rows {
+  grid-area: rows;
+}
+
+.split-cols {
+  grid-area: cols;
+}
+
+.split-side {
+  grid-area: rail;
 }
 
 .card {

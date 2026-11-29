@@ -130,13 +130,41 @@
 </div>
 
 @if (session.schema()) {
-  <main class="workspace" [class.solo]="!showAssistant()">
+  <main
+    #workspace
+    class="workspace"
+    [class.solo]="!showAssistant()"
+    [style.grid-template-columns]="columns()"
+    [style.grid-template-rows]="rows()"
+  >
     <section class="card diagram" aria-label="Schema" i18n-aria-label="@@app.diagramLabel">
       <app-schema-diagram />
     </section>
+    <app-splitter
+      class="split-rows"
+      orientation="horizontal"
+      label="Resize the diagram"
+      i18n-label="@@layout.diagram"
+      [value]="percent(panels.layout().diagram)"
+      [min]="20"
+      [max]="82"
+      (moved)="resizeDiagram($event)"
+      (restored)="panels.set({ diagram: defaults.diagram })"
+    />
     <section class="card editor" aria-label="Query" i18n-aria-label="@@app.editorLabel">
       <app-sql-editor />
     </section>
+    <app-splitter
+      class="split-cols"
+      orientation="vertical"
+      label="Resize the editor and the results"
+      i18n-label="@@layout.editor"
+      [value]="percent(panels.layout().editor)"
+      [min]="20"
+      [max]="80"
+      (moved)="resizeEditor($event)"
+      (restored)="panels.set({ editor: defaults.editor })"
+    />
     <section class="card output" aria-label="Output" i18n-aria-label="@@app.outputLabel">
       <div class="output-head">
         <div class="segmented" role="tablist">
@@ -171,6 +199,17 @@
       }
     </section>
     @if (showAssistant()) {
+      <app-splitter
+        class="split-side"
+        orientation="vertical"
+        label="Resize the assistant"
+        i18n-label="@@layout.assistant"
+        [value]="panels.layout().assistant"
+        [min]="260"
+        [max]="640"
+        (moved)="resizeAssistant($event)"
+        (restored)="panels.set({ assistant: defaults.assistant })"
+      />
       <aside class="card assistant" aria-label="Assistant" i18n-aria-label="@@menu.assistant">
         <app-assistant-panel />
       </aside>

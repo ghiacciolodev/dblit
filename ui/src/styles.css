@@ -25,6 +25,9 @@
   --accent-soft: rgb(46 111 90 / 0.12);
   --selection: rgb(46 111 90 / 0.22);
   --accent-text: #ffffff;
+  --chart-1: var(--accent);
+  --chart-2: #5b7fa6;
+  --chart-3: #b08a4a;
   --syntax-keyword: #6b3fa0;
   --syntax-string: #9a3e12;
   --syntax-number: #1b6560;
@@ -61,6 +64,9 @@
     --accent-soft: rgb(125 187 163 / 0.16);
     --selection: rgb(125 187 163 / 0.28);
     --accent-text: #121714;
+    --chart-1: var(--accent);
+    --chart-2: #9db3d1;
+    --chart-3: #d9bf8c;
     --syntax-keyword: #c2b0ee;
     --syntax-string: #e7b08a;
     --syntax-number: #86cfc6;
@@ -97,6 +103,9 @@
   --accent-soft: rgb(125 187 163 / 0.16);
   --selection: rgb(125 187 163 / 0.28);
   --accent-text: #121714;
+  --chart-1: var(--accent);
+  --chart-2: #9db3d1;
+  --chart-3: #d9bf8c;
   --syntax-keyword: #c2b0ee;
   --syntax-string: #e7b08a;
   --syntax-number: #86cfc6;

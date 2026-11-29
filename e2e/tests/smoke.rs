@@ -44,7 +44,11 @@ async fn start() -> (Driver, Client) {
         "{} is missing: run `just e2e-build`",
         app.display()
     );
-    let sample = root().join("samples/shop.sqlite");
+    // E2E_SAMPLE opens another file, such as the English demo for the README screenshots.
+    let sample = std::env::var("E2E_SAMPLE").map_or_else(
+        |_| root().join("samples/shop.sqlite"),
+        |name| root().join("samples").join(name),
+    );
     assert!(
         sample.exists(),
         "{} is missing: run `just seed`",
@@ -287,15 +291,52 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
     client.close().await.expect("close the session");
 }
 
-/// Saves what the window shows, with the sample open, as a PNG: for checking the look of a build
-/// without a person at the screen, and later for the README. `E2E_SCREENSHOT` is the file.
+/// Saves what the window shows as a PNG: for checking the look of a build without a person at
+/// the screen, and for the README. `E2E_SCREENSHOT` is the file; `E2E_QUERY` is typed, formatted
+/// and run first, and `E2E_CHART=1` then shows the chart. The window is 1440 by 900.
 #[tokio::test]
 #[ignore = "writes a picture; run with --ignored"]
 async fn screenshot() {
     let out = std::env::var("E2E_SCREENSHOT").expect("set E2E_SCREENSHOT to a .png path");
     let (_driver, client) = start().await;
+    client
+        .set_window_size(1440, 900)
+        .await
+        .expect("size the window");
     text_of(&client, "header .db").await;
-    // The diagram lays itself out after the schema arrives.
+    if let Ok(query) = std::env::var("E2E_QUERY") {
+        let editor = client
+            .wait()
+            .at_most(WAIT)
+            .for_element(Locator::Css(".cm-content"))
+            .await
+            .expect("no editor");
+        editor.click().await.expect("focus the editor");
+        editor.send_keys(&query).await.expect("type the query");
+        // Completion may still be open after the last word; Escape closes it.
+        editor
+            .send_keys(&char::from(fantoccini::key::Key::Escape).to_string())
+            .await
+            .expect("close completion");
+        button(&client, "Format")
+            .await
+            .click()
+            .await
+            .expect("format");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        button(&client, "Run").await.click().await.expect("run");
+        text_of(&client, ".summary").await;
+        if std::env::var("E2E_CHART").is_ok_and(|v| v == "1") {
+            client
+                .find(Locator::Css("button[title='Chart']"))
+                .await
+                .expect("no chart toggle")
+                .click()
+                .await
+                .expect("show the chart");
+        }
+    }
+    // The diagram lays itself out after the schema arrives, and refits after the resize.
     tokio::time::sleep(Duration::from_secs(2)).await;
     let png = client.screenshot().await.expect("take the screenshot");
     std::fs::write(&out, png).expect("write the screenshot");

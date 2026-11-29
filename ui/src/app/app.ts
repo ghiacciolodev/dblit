@@ -26,6 +26,7 @@ import { ResultsTable } from './features/results/results-table';
 import { SchemaDiagram } from './features/schema-diagram/schema-diagram';
 import { SqlEditor } from './features/sql-editor/sql-editor';
 import { Icon } from './shared/icon';
+import { Logo } from './shared/logo';
 import { MenuBar, MenuEntry, MenuModel } from './shared/menu';
 import { Splitter } from './shared/splitter';
 
@@ -40,6 +41,7 @@ import { Splitter } from './shared/splitter';
     AssistantPanel,
     MenuBar,
     Icon,
+    Logo,
     Splitter,
   ],
   templateUrl: './app.html',

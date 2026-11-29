@@ -53,6 +53,10 @@ fn main() {
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
 
+    // The window and executable icons are read at compile time; without this, new icon files
+    // leave the previous ones in the binary until something else changes.
+    println!("cargo:rerun-if-changed=icons");
+
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     if windows_msvc {

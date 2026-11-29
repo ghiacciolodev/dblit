@@ -13,13 +13,14 @@ import { ConnectionProfile, ImportPreview, errorMessage } from '../../core/ipc/t
 import { SessionStore } from '../../core/session.store';
 import { UiCommands } from '../../core/ui-commands';
 import { Icon } from '../../shared/icon';
+import { Logo } from '../../shared/logo';
 import { ConnectionForm } from './connection-form';
 import { ImportForm } from './import-form';
 
 /** What shows when nothing is open: files on one side, saved servers on the other. */
 @Component({
   selector: 'app-start-screen',
-  imports: [ConnectionForm, ImportForm, Icon],
+  imports: [ConnectionForm, ImportForm, Icon, Logo],
   templateUrl: './start-screen.html',
   styleUrl: './start-screen.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

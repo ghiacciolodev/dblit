@@ -165,31 +165,31 @@ function ticks(max: number, min: number): number[] {
     }
     .bar.s0,
     .swatch.s0 {
-      fill: var(--accent);
-      background: var(--accent);
+      fill: var(--chart-1);
+      background: var(--chart-1);
     }
     .bar.s1,
     .swatch.s1 {
-      fill: var(--syntax-keyword);
-      background: var(--syntax-keyword);
+      fill: var(--chart-2);
+      background: var(--chart-2);
     }
     .bar.s2,
     .swatch.s2 {
-      fill: var(--syntax-number);
-      background: var(--syntax-number);
+      fill: var(--chart-3);
+      background: var(--chart-3);
     }
     .line {
       fill: none;
       stroke-width: 2;
     }
     .line.s0 {
-      stroke: var(--accent);
+      stroke: var(--chart-1);
     }
     .line.s1 {
-      stroke: var(--syntax-keyword);
+      stroke: var(--chart-2);
     }
     .line.s2 {
-      stroke: var(--syntax-number);
+      stroke: var(--chart-3);
     }
     .legend {
       display: flex;

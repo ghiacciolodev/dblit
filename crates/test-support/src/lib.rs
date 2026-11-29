@@ -10,8 +10,11 @@
 //! Generation is deterministic: the same seed always produces the same rows, so evaluation
 //! answers stay valid across runs and machines.
 
+mod demo;
 mod rng;
 mod shop;
+
+pub use demo::write_demo;
 
 pub use shop::{
     CUSTOMERS, ORDERS, PRODUCTS, REVIEWS, Server, Shop, generate, generate_hostile, sql_dump,

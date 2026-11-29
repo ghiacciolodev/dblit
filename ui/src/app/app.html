@@ -1,5 +1,5 @@
 <header class="titlebar">
-  <span class="brand" aria-hidden="true">dblit</span>
+  <app-logo class="brand" aria-hidden="true" />
   <app-menu-bar [menus]="menus()" label="Menu" i18n-label="@@menu.label" />
   @if (session.database(); as db) {
     <span class="source" [title]="db.source">

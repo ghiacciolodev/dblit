@@ -835,3 +835,33 @@ async fn a_question_naming_no_table_is_about_the_table_in_view() {
         Some("order_lines")
     );
 }
+
+#[test]
+fn refusals_lose_their_values_but_keep_schema_names() {
+    let names: HashSet<String> = ["orders", "status"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(
+        redact_quoted(
+            r#"invalid input syntax for type integer: "Mario" in column "status" of "orders""#,
+            &names
+        ),
+        r#"invalid input syntax for type integer: "<value>" in column "status" of "orders""#
+    );
+    assert_eq!(
+        redact_quoted(
+            "Could not convert string 'ada@example.com' to INT32",
+            &names
+        ),
+        "Could not convert string '<value>' to INT32"
+    );
+    assert_eq!(
+        redact_quoted("no such column: total", &names),
+        "no such column: total"
+    );
+    assert_eq!(
+        redact_quoted("unclosed 'secret", &names),
+        "unclosed '<value>"
+    );
+}

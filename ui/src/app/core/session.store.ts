@@ -1,10 +1,12 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 
+import { unknownHostFingerprint } from './connections.store';
 import { COMMANDS } from './ipc/commands';
 import {
   ColumnRole,
   Decision,
   HistoryEntry,
+  ImportOptions,
   OpenedDatabase,
   QueryFootprint,
   QueryResult,
@@ -159,12 +161,38 @@ export class SessionStore implements OnDestroy {
     await this.opened(() => this.commands.openDatabase());
   }
 
+  /** Imports the file picked for import and opens the new database; false when it failed. */
+  async importFile(options: ImportOptions): Promise<boolean> {
+    await this.opened(() => this.commands.importFile(options));
+    return this.error() === null;
+  }
+
   async openRecent(source: string): Promise<void> {
     await this.opened(() => this.commands.openRecent(source));
   }
 
   async openConnection(id: string): Promise<void> {
     await this.opened(() => this.commands.openConnection(id));
+  }
+
+  /** An SSH bastion key the last connection found unknown, with the connection to retry. */
+  readonly unknownHost = signal<{ fingerprint: string; retry: () => Promise<void> } | null>(null);
+
+  /** Records the bastion key the user compared, then connects again. */
+  async trustAndRetry(): Promise<void> {
+    const pending = this.unknownHost();
+    if (!pending) {
+      return;
+    }
+    this.unknownHost.set(null);
+    try {
+      await this.commands.trustHostKey(pending.fingerprint);
+    } catch (error) {
+      this.error.set(errorMessage(error));
+      return;
+    }
+    this.error.set(null);
+    await pending.retry();
   }
 
   async close(): Promise<void> {
@@ -293,6 +321,8 @@ export class SessionStore implements OnDestroy {
       }
     } catch (error) {
       this.error.set(errorMessage(error));
+      const fingerprint = unknownHostFingerprint(error);
+      this.unknownHost.set(fingerprint ? { fingerprint, retry: () => this.opened(open) } : null);
     } finally {
       this.opening.set(false);
     }

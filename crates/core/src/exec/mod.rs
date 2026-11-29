@@ -50,6 +50,22 @@ pub enum ExecError {
     Interrupted,
 }
 
+impl ExecError {
+    /// What kind of failure, for the log at `info`: the message itself can quote a value from
+    /// the data, so it is logged only at `debug`, like the SQL.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Timeout(_) => "timeout",
+            Self::Sqlite(_) => "sqlite",
+            Self::Duckdb(_) => "duckdb",
+            Self::Server(_) => "server",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
 /// Database errors carry the server's own message, which is what people need to fix the query.
 fn server_message(error: &sqlx::Error) -> String {
     match error {

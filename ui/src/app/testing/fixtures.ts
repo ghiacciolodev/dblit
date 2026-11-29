@@ -5,6 +5,7 @@ import {
   ColumnRole,
   ConfigSnapshot,
   ConnectionProfile,
+  ImportPreview,
   ServerInfo,
   OpenedDatabase,
   QueryFootprint,
@@ -137,6 +138,7 @@ export const connection: ConnectionProfile = {
   database: 'shop',
   username: 'dblit_ro',
   tls: { mode: 'auto', ca_file: null, client_cert_file: null, client_key_file: null },
+  ssh: null,
 };
 
 export const serverInfo: ServerInfo = {
@@ -210,6 +212,23 @@ export const assistantReady: AssistantStatus = {
   model_installed: true,
 };
 
+export const importPreview: ImportPreview = {
+  kind: 'csv',
+  delimiter: ',',
+  header: true,
+  sheets: [],
+  sheet: null,
+  table: 'sales',
+  columns: [
+    { name: 'id', data_type: 'BIGINT' },
+    { name: 'city', data_type: 'VARCHAR' },
+  ],
+  rows: [
+    [1, 'Roma'],
+    [2, null],
+  ],
+};
+
 /** Every command answers with sensible data unless a test overrides it. */
 export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
   return {
@@ -233,6 +252,7 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
       ({ ...connection, ...profile, id: profile.id || 'new-id' }) as ConnectionProfile,
     deleteConnection: async () => null,
     testConnection: async () => serverInfo,
+    trustHostKey: async (fingerprint) => ({ host: 'bastion', port: 22, fingerprint }),
     openConnection: async () => ({
       ...opened,
       name: connection.name,
@@ -241,6 +261,13 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     }),
     pickCertificate: async () => null,
     saveCsv: async () => true,
+    pickImportFile: async () => importPreview,
+    previewImport: async (options) => ({
+      ...importPreview,
+      delimiter: options.delimiter ?? importPreview.delimiter,
+      header: options.header ?? importPreview.header,
+    }),
+    importFile: async () => opened,
     describeTables: async () => [],
     listDescriptions: async () => [],
     saveExport: async () => true,

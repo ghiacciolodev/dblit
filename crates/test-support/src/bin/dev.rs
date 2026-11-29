@@ -23,6 +23,8 @@ enum Command {
     Env,
     /// Write the development CA and certificates into dev/certs.
     Certs,
+    /// Make the key pair for the development SSH bastion in dev/ssh/keys, unless it exists.
+    SshKeys,
 }
 
 #[tokio::main]
@@ -57,6 +59,23 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 println!(".env already exists, left as it is");
             }
+        }
+        Command::SshKeys => {
+            let folder = root.join("dev").join("ssh").join("keys");
+            let key = folder.join("dev_ed25519");
+            if key.exists() {
+                println!("dev/ssh/keys already has a key pair, left as it is");
+                return Ok(());
+            }
+            std::fs::create_dir_all(&folder)?;
+            // ssh-keygen comes with OpenSSH on Windows, macOS and Linux alike.
+            let status = std::process::Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", "dblit-dev", "-f"])
+                .arg(&key)
+                .status()
+                .map_err(|e| anyhow::anyhow!("ssh-keygen could not run ({e}); install OpenSSH"))?;
+            anyhow::ensure!(status.success(), "ssh-keygen failed");
+            println!("key pair written to dev/ssh/keys (private key: dev_ed25519)");
         }
         Command::Certs => {
             certs::write(&root.join("dev").join("certs"))?;

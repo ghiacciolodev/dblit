@@ -37,6 +37,16 @@ pub struct GuardedQuery {
 }
 
 impl GuardedQuery {
+    /// SQL that skipped the guard, for the tests that check the engines hold on their own.
+    #[cfg(test)]
+    pub(crate) fn unchecked(sql: &str, dialect: Dialect) -> Self {
+        Self {
+            sql: sql.to_owned(),
+            dialect,
+            max_rows: 100,
+        }
+    }
+
     #[must_use]
     pub fn sql(&self) -> &str {
         &self.sql
@@ -220,6 +230,7 @@ impl Checker {
 
 /// Functions that read or write files, load code or run SQL from a string. Incomplete by
 /// nature: the engine's read-only mode and disabled external access stay the real barrier.
+#[allow(clippy::too_many_lines)] // one list per dialect, read as data
 fn forbidden_functions(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Sqlite => &[
@@ -259,6 +270,7 @@ fn forbidden_functions(dialect: Dialect) -> &'static [&'static str] {
             // Run SQL given as text, which would skip this whole check.
             "query",
             "query_table",
+            "json_execute_serialized_sql",
         ],
         Dialect::Postgres => &[
             "pg_read_file",
@@ -273,7 +285,21 @@ fn forbidden_functions(dialect: Dialect) -> &'static [&'static str] {
             "lo_export",
             "lo_from_bytea",
             "lo_put",
+            "lo_get",
+            "lo_open",
+            "loread",
+            "lowrite",
+            "lo_creat",
+            "lo_create",
+            "lo_truncate",
             "lo_unlink",
+            // adminpack: writes and removes files on the server, read-only session or not.
+            "pg_file_write",
+            "pg_file_rename",
+            "pg_file_unlink",
+            "pg_file_sync",
+            "pg_file_read",
+            "pg_logdir_ls",
             "dblink",
             "dblink_exec",
             "dblink_connect",
@@ -291,6 +317,8 @@ fn forbidden_functions(dialect: Dialect) -> &'static [&'static str] {
             "pg_try_advisory_lock",
             "pg_try_advisory_xact_lock",
             "pg_logical_emit_message",
+            // A message to every session listening: a side effect outside the query.
+            "pg_notify",
             "nextval",
             "setval",
             // Run SQL given as text, which would skip this whole check.

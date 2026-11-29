@@ -75,6 +75,14 @@
 @if (session.error(); as error) {
   <section class="panel panel-error" role="alert">
     <p>{{ error }}</p>
+    @if (session.unknownHost(); as host) {
+      <p i18n="@@app.sshCompare">
+        Compare {{ host.fingerprint }} with the server's own fingerprint before trusting it.
+      </p>
+      <button type="button" (click)="session.trustAndRetry()" i18n="@@app.sshTrust">
+        Trust this key and connect
+      </button>
+    }
     <button type="button" (click)="session.error.set(null)" i18n="@@app.dismiss">Dismiss</button>
   </section>
 }

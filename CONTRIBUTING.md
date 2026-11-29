@@ -64,7 +64,11 @@ on your machine. Then:
 - `just db-up`: Postgres on `127.0.0.1:54320` and MySQL on `127.0.0.1:33060`, loaded with the
   `shop` sample.
 - `just db-up-all`: also a Postgres that only accepts TLS on `127.0.0.1:54321`. Its certificate
-  names `localhost` only, so connecting through `127.0.0.1` with verification must fail.
+  names `localhost` only, so connecting through `127.0.0.1` with verification must fail. And an
+  SSH bastion on `127.0.0.1:2222` (user `dblit`, key `dev/ssh/keys/dev_ed25519` from
+  `just ssh-keys`) with a Postgres behind it that has no published port: in the app, host
+  `postgres-private`, port 5432, through the SSH tunnel. Its host key is new after every
+  `just db-reset`, which is how the block on a changed key is tried.
 - `just db-reset`: delete the data and start again.
 
 Each database has two users, with passwords in `.env`: `dblit_ro` can only read (the setup to

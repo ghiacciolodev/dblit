@@ -122,6 +122,73 @@
     </span>
   </div>
 
+  <details class="advanced" [open]="draft().ssh !== null">
+    <summary i18n="@@connection.sshTitle">SSH tunnel</summary>
+    <label class="row">
+      <input
+        type="checkbox"
+        [checked]="draft().ssh !== null"
+        (change)="setSshEnabled($any($event.target).checked)"
+      />
+      <span i18n="@@connection.sshEnable"
+        >Connect through an SSH bastion; host and port above are as the bastion sees them</span
+      >
+    </label>
+    @if (draft().ssh; as ssh) {
+      <div class="grid">
+        <label for="ssh-host" i18n="@@connection.sshHost">SSH host</label>
+        <span class="row">
+          <input id="ssh-host" [value]="ssh.host" (input)="setSsh('host', text($event))" />
+          <input
+            id="ssh-port"
+            class="port"
+            inputmode="numeric"
+            [value]="ssh.port || ''"
+            (input)="setSshPort(text($event))"
+            aria-label="SSH port"
+            i18n-aria-label="@@connection.sshPort"
+          />
+        </span>
+        <label for="ssh-user" i18n="@@connection.sshUser">SSH user</label>
+        <input id="ssh-user" [value]="ssh.user" (input)="setSsh('user', text($event))" />
+        <label for="ssh-auth" i18n="@@connection.sshAuth">Log in with</label>
+        <select id="ssh-auth" [value]="ssh.auth.kind" (change)="setSshAuth($any(text($event)))">
+          <option value="agent" i18n="@@connection.sshAgent">SSH agent (Pageant, ssh-agent)</option>
+          <option value="key_file" i18n="@@connection.sshKeyFile">Private key file</option>
+          <option value="password" i18n="@@connection.sshPassword">Password</option>
+        </select>
+        @if (ssh.auth.kind === 'key_file') {
+          <span i18n="@@connection.sshKey">Key file</span>
+          <span class="row">
+            <span class="file" [title]="ssh.auth.path">{{
+              fileName(ssh.auth.path) || notSet
+            }}</span>
+            <button type="button" (click)="pickSshKey()" i18n="@@connection.choose">
+              Choose...
+            </button>
+          </span>
+        }
+        @if (ssh.auth.kind !== 'agent') {
+          <label for="ssh-secret">
+            @if (ssh.auth.kind === 'password') {
+              <ng-container i18n="@@connection.sshSecretPassword">SSH password</ng-container>
+            } @else {
+              <ng-container i18n="@@connection.sshSecretPassphrase">Key passphrase</ng-container>
+            }
+          </label>
+          <input
+            id="ssh-secret"
+            type="password"
+            autocomplete="off"
+            [value]="sshSecret() ?? ''"
+            (input)="sshSecret.set(text($event)); test.set({ status: 'idle' })"
+            [placeholder]="isNew() ? '' : unchanged"
+          />
+        }
+      </div>
+    }
+  </details>
+
   <details class="advanced">
     <summary i18n="@@connection.certificates">Certificates</summary>
     <div class="grid">
@@ -153,6 +220,15 @@
         @if (test(); as t) {
           @if (t.status === 'failed') {
             <span class="danger">{{ t.message }}</span>
+            @if (t.fingerprint; as fingerprint) {
+              <span class="warn" i18n="@@connection.sshCompare"
+                >Compare it with the server's own fingerprint (ssh-keygen -lf on its host key)
+                before trusting it.</span
+              >
+              <button type="button" (click)="trust(fingerprint)" i18n="@@connection.sshTrust">
+                Trust this key and test again
+              </button>
+            }
           }
         }
       }

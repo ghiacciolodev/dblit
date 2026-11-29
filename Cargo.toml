@@ -20,16 +20,22 @@ dotenvy = "0.15.7"
 # Bundled: DuckDB is compiled in, so users install nothing. Parquet is the only extension, linked
 # statically, because downloaded extensions would need network access at run time.
 duckdb = { version = "1.20001.0", features = ["bundled", "parquet"] }
+# Excel (xlsx, xls, ods) in Rust: the DuckDB excel extension would be downloaded at run time.
+calamine = { version = "0.38", default-features = false }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 keyring = "4.2.0"
 getrandom = "0.3"
 proptest = "1"
+# Tests write small workbooks for the Excel import instead of keeping binary fixtures.
+rust_xlsxwriter = { version = "0.104.0", default-features = false }
 rcgen = "0.14.10"
 # TLS for model APIs the user turns on with a key; Ollama on this computer stays plain HTTP.
 # No bundled crypto provider: ring is installed at startup, the same one sqlx already uses,
 # and the operating system's verifier trusts corporate CAs like the database connections do.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls-no-provider"] }
+# SSH tunnels in pure Rust. ring, like rustls, instead of aws-lc, which needs cmake and nasm.
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 toml_edit = "0.25.20"
 secrecy = { version = "0.10.3", features = ["serde"] }

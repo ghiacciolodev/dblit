@@ -3,6 +3,7 @@
 mod assistant;
 mod commands;
 mod export;
+mod import;
 mod logging;
 mod session;
 
@@ -38,6 +39,10 @@ pub struct AppState {
     /// The assistant question or model download running now.
     assistant: RunSlot,
     run_ids: AtomicU64,
+    /// The file the user picked to import; the webview never names one.
+    pending_import: Mutex<Option<PathBuf>>,
+    /// The SSH bastion key the last connection found unknown, until the user decides.
+    pending_host_key: Mutex<Option<dblit_core::connect::ssh::UnknownHost>>,
 }
 
 /// The model in use and the settings it was built from.
@@ -106,8 +111,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::test_connection,
         commands::open_connection,
         commands::pick_certificate,
+        commands::trust_host_key,
         commands::save_csv,
         export::save_export,
+        import::pick_import_file,
+        import::preview_import,
+        import::import_file,
         commands::close_database,
         commands::analyze_query,
         commands::format_query,
@@ -180,7 +189,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
     let llm = loaded.config.llm.clone();
     // The keychain is read only when the key is needed: on some systems reading it asks the user.
     let key = (llm.provider == config::ProviderKind::Api)
-        .then(|| secrets::api_key(&KeychainStore, llm.api.service))
+        .then(|| secrets::api_key(&KeychainStore, llm.api.service, llm.api.url.as_str()))
         .flatten();
     let model = Model::from_config(&llm, None, key)?;
 
@@ -200,6 +209,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
             running: Mutex::new(None),
             assistant: Mutex::new(None),
             run_ids: AtomicU64::new(0),
+            pending_import: Mutex::new(None),
+            pending_host_key: Mutex::new(None),
         })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -282,6 +293,95 @@ mod tests {
                 "{command} is not granted in capabilities/main.json"
             );
         }
+        // And nothing else is: no plugin permission (file system, shell, HTTP, dialogs opened
+        // from the page), no permission for a command that no longer exists.
+        let granted: serde_json::Value =
+            serde_json::from_str(&capabilities).expect("parse capabilities");
+        let expected: Vec<String> = invoked
+            .iter()
+            .map(|c| format!("allow-{}", c.replace('_', "-")))
+            .collect();
+        for permission in granted["permissions"]
+            .as_array()
+            .expect("a permission list")
+        {
+            let name = permission.as_str().unwrap_or_default();
+            assert!(
+                expected.iter().any(|e| e == name),
+                "capabilities/main.json grants {name}, which is not one of the app's commands"
+            );
+        }
+    }
+
+    /// The window's content security policy stays strict: scripts only from the app, no eval,
+    /// network only to the backend. A change here is a decision, not a side effect.
+    #[test]
+    fn the_content_security_policy_stays_strict() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let conf: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("tauri.conf.json")).expect("read tauri.conf.json"),
+        )
+        .expect("parse tauri.conf.json");
+        let security = &conf["app"]["security"];
+        let csp = &security["csp"];
+        assert_eq!(csp["default-src"], "'self'");
+        assert_eq!(csp["script-src"], "'self'");
+        assert_eq!(csp["connect-src"], "ipc: http://ipc.localhost");
+        assert_eq!(csp["object-src"], "'none'");
+        assert_eq!(csp["frame-ancestors"], "'none'");
+        assert_eq!(security["freezePrototype"], true);
+        assert_eq!(conf["app"]["withGlobalTauri"], false);
+        let all = csp.to_string();
+        for loose in ["unsafe-eval", "http:", "https:", "*", "blob:"] {
+            let allowed_ipc = loose == "http:" && all.matches("http:").count() == 1;
+            assert!(
+                !all.contains(loose) || allowed_ipc,
+                "the CSP allows {loose}: {all}"
+            );
+        }
+    }
+
+    /// The interface never builds HTML from strings nor evaluates code, and never loads from
+    /// `blob:` URLs, which the policy refuses; Angular's interpolation escapes everything else.
+    #[test]
+    fn the_interface_uses_nothing_the_policy_or_angular_would_not_guard() {
+        fn walk(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("read ui/src").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                    continue;
+                }
+                let name = path.to_string_lossy().replace('\\', "/");
+                let source = path.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("html")
+                });
+                if !source || name.ends_with(".spec.ts") || name.ends_with("bindings.ts") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for risky in [
+                    "innerHTML",
+                    "outerHTML",
+                    "insertAdjacentHTML",
+                    "bypassSecurityTrust",
+                    "eval(",
+                    "new Function(",
+                    "document.write",
+                    "createObjectURL",
+                ] {
+                    if text.contains(risky) {
+                        found.push(format!("{name}: {risky}"));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src"),
+            &mut found,
+        );
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// Writes the bindings; run through `just bindings`.

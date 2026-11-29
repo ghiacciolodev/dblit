@@ -6,10 +6,9 @@ use std::sync::{Arc, RwLock};
 
 use dblit_core::assistant::describe;
 use dblit_core::assistant::facts::{self, Facts};
-use dblit_core::connect::{ConnectionProfile, Database, ServerInfo, ServerLimits};
+use dblit_core::connect::{ConnectionProfile, Database, ServerInfo};
 use dblit_core::schema::{self, Schema};
 use dblit_core::store::{Store, connection_source};
-use secrecy::SecretString;
 use serde::Serialize;
 
 use crate::commands::{CommandError, ErrorCode, OpenedDatabase};
@@ -191,21 +190,21 @@ pub async fn open_file(store: &Store, path: &Path) -> Result<Session, CommandErr
     })
 }
 
-/// Connects to a saved server in a read-only session and reads its schema.
-pub async fn connect(
+/// A session on a server just connected to, read-only, with its schema read.
+pub async fn from_server(
     store: &Store,
     profile: &ConnectionProfile,
-    password: Option<&SecretString>,
-    limits: ServerLimits,
+    db: Database,
+    info: ServerInfo,
 ) -> Result<Session, CommandError> {
     // Host and user identify the server in the log; the password never does.
     tracing::info!(
         engine = profile.engine.name(),
         host = %profile.host,
         user = %profile.username,
-        "connecting"
+        ssh = profile.ssh.is_some(),
+        "connected"
     );
-    let (db, info) = Database::connect(profile, password, limits).await?;
     let source = connection_source(&profile.id);
     let schema = load_schema(store, &db, &source).await?;
     log_loaded(&schema);
@@ -222,8 +221,9 @@ pub async fn connect(
 
 pub fn warnings(profile: &ConnectionProfile, info: &ServerInfo) -> Vec<ConnectionWarning> {
     let mut out = Vec::new();
-    // On this machine traffic never reaches a network, so plain text is no risk.
-    if !profile.is_local() {
+    // On this machine traffic never reaches a network, so plain text is no risk. Through an SSH
+    // tunnel it is encrypted up to the bastion, whose key was verified.
+    if !profile.is_local() && profile.ssh.is_none() {
         if !info.encrypted {
             out.push(ConnectionWarning::NotEncrypted);
         } else if !info.verified {
@@ -324,6 +324,7 @@ mod tests {
             database: "d".into(),
             username: "u".into(),
             tls: TlsSettings::default(),
+            ssh: None,
         }
     }
 

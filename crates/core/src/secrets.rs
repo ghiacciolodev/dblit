@@ -41,6 +41,12 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), SecretError>;
 }
 
+/// The key a connection's SSH password or key passphrase is stored under.
+#[must_use]
+pub fn ssh_key(id: &str) -> String {
+    format!("ssh:{id}")
+}
+
 /// The key a connection's password is stored under.
 #[must_use]
 pub fn connection_key(id: &str) -> String {
@@ -54,16 +60,68 @@ pub fn api_key_entry(service: crate::config::ApiService) -> String {
     format!("llm:api_key:{}", service.id())
 }
 
-/// The key for `service`: `DBLIT_API_KEY` when set, otherwise the one saved in the store.
+/// Where the host a saved key was entered for is kept, next to the key.
+#[must_use]
+pub fn api_key_host_entry(service: crate::config::ApiService) -> String {
+    format!("llm:api_key_host:{}", service.id())
+}
+
+/// The host and port of a URL, lower-case: what a key is bound to.
+#[must_use]
+pub fn url_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or_default().to_lowercase()
+}
+
+/// Saves `key` for `service`, bound to the host of `url`.
+///
+/// # Errors
+///
+/// Fails when the store refuses the write.
+pub fn save_api_key(
+    store: &dyn SecretStore,
+    service: crate::config::ApiService,
+    url: &str,
+    key: &SecretString,
+) -> Result<(), SecretError> {
+    store.set(&api_key_entry(service), key)?;
+    store.set(
+        &api_key_host_entry(service),
+        &SecretString::from(url_host(url)),
+    )
+}
+
+/// Removes the saved key of `service` and its host.
+///
+/// # Errors
+///
+/// Fails when the store cannot be reached.
+pub fn forget_api_key(
+    store: &dyn SecretStore,
+    service: crate::config::ApiService,
+) -> Result<(), SecretError> {
+    store.delete(&api_key_entry(service))?;
+    store.delete(&api_key_host_entry(service))
+}
+
+/// The key to send to `url` for `service`: `DBLIT_API_KEY` when set, otherwise the saved one,
+/// but only if it was saved for this very host. A changed address, typed in the page or written
+/// into `config.toml`, gets no key until the user enters it again, so a saved key never travels
+/// to a host it was not given for.
 #[must_use]
 pub fn api_key(
     store: &dyn SecretStore,
     service: crate::config::ApiService,
+    url: &str,
 ) -> Option<SecretString> {
     if let Ok(key) = std::env::var(crate::config::API_KEY_ENV)
         && !key.trim().is_empty()
     {
         return Some(SecretString::from(key.trim().to_owned()));
+    }
+    let host = store.get(&api_key_host_entry(service)).ok().flatten()?;
+    if host.expose_secret() != url_host(url) {
+        return None;
     }
     store.get(&api_key_entry(service)).ok().flatten()
 }
@@ -135,6 +193,32 @@ impl SecretStore for MemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_key_goes_only_to_the_host_it_was_saved_for() {
+        use crate::config::ApiService;
+        let store = MemoryStore::default();
+        let key = SecretString::from("gsk_test".to_owned());
+        save_api_key(
+            &store,
+            ApiService::Groq,
+            "https://api.groq.com/openai/v1",
+            &key,
+        )
+        .unwrap();
+
+        let groq = api_key(&store, ApiService::Groq, "https://API.groq.com/openai/v2");
+        assert_eq!(
+            groq.map(|k| k.expose_secret().to_owned()).as_deref(),
+            Some("gsk_test")
+        );
+        assert!(api_key(&store, ApiService::Groq, "https://evil.example/openai/v1").is_none());
+        assert!(api_key(&store, ApiService::Groq, "https://api.groq.com:8443/v1").is_none());
+        assert!(api_key(&store, ApiService::Openai, "https://api.groq.com/openai/v1").is_none());
+
+        forget_api_key(&store, ApiService::Groq).unwrap();
+        assert!(api_key(&store, ApiService::Groq, "https://api.groq.com/openai/v1").is_none());
+    }
 
     #[test]
     fn memory_store_round_trip() {

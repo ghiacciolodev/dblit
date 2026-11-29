@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 
 import { COMMANDS, Commands } from '../../core/ipc/commands';
 import { SessionStore } from '../../core/session.store';
-import { connection, fakeCommands, settle } from '../../testing/fixtures';
+import { connection, fakeCommands, importPreview, opened, settle } from '../../testing/fixtures';
 import { StartScreen } from './start-screen';
 
 async function render(overrides: Partial<Commands> = {}) {
@@ -42,6 +42,43 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
 }
 
 describe('StartScreen', () => {
+  it('imports a file after its preview, with the options changed', async () => {
+    const reads: unknown[] = [];
+    const imports: unknown[] = [];
+    const { el, fixture } = await render({
+      previewImport: async (options) => {
+        reads.push(options);
+        return { ...importPreview, header: options.header ?? true };
+      },
+      importFile: async (options) => {
+        imports.push(options);
+        return opened;
+      },
+    });
+
+    button(el, 'Import file...').click();
+    await settle();
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Import a file');
+    expect(el.querySelectorAll('tbody tr').length).toBe(2);
+    expect(el.querySelector('th')?.textContent).toContain('BIGINT');
+
+    const header = el.querySelector('input[type=checkbox]') as HTMLInputElement;
+    header.checked = false;
+    header.dispatchEvent(new Event('change'));
+    await settle();
+    fixture.detectChanges();
+    const table = el.querySelector('input[type=text]') as HTMLInputElement;
+    table.value = 'vendite';
+    table.dispatchEvent(new Event('change'));
+    button(el, 'Import').click();
+    await settle();
+
+    expect(reads).toEqual([{ delimiter: ',', header: false, sheet: null, table: 'sales' }]);
+    expect(imports).toEqual([{ delimiter: ',', header: false, sheet: null, table: 'vendite' }]);
+    expect(TestBed.inject(SessionStore).database()).toEqual(opened);
+  });
+
   it('connects to a saved server', async () => {
     const { el, calls } = await render();
 

@@ -11,11 +11,14 @@ pub mod dialect;
 pub mod eval;
 pub mod exec;
 pub mod guard;
+pub mod import;
 pub mod llm;
 pub mod paths;
 pub mod schema;
 pub mod secrets;
 pub mod store;
 
+#[cfg(test)]
+mod security_tests;
 #[cfg(test)]
 mod test_support;

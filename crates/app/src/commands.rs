@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use dblit_core::analyze::{self, QueryFootprint};
 use dblit_core::config::{Config, ConfigWarning};
+use dblit_core::connect::ssh::{self, KnownHosts, SshError};
 use dblit_core::connect::{
     ConnectError, ConnectionProfile, Database, DbKind, OpenError, ServerInfo, ServerLimits,
 };
@@ -17,7 +18,7 @@ use dblit_core::exec::{self, ExecError, QueryResult};
 use dblit_core::guard::{GuardContext, GuardError, guard};
 use dblit_core::paths::AppPaths;
 use dblit_core::schema::{IntrospectError, RelationSource, Schema};
-use dblit_core::secrets::{SecretError, connection_key};
+use dblit_core::secrets::{SecretError, connection_key, ssh_key};
 use dblit_core::store::{Decision, HistoryEntry, Outcome, RecentSource, TablePosition};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -82,6 +83,9 @@ pub enum ErrorCode {
     NotAllowed,
     QueryRefused,
     QueryFailed,
+    /// The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
+    /// `trust_host_key` records it once the user confirms.
+    HostKeyUnknown,
     /// Ollama is not running or the model is not installed.
     ModelUnavailable,
     /// The model answered with an error or something unusable.
@@ -179,7 +183,10 @@ fn check_query(sql: &str) -> Result<(), CommandError> {
     }
 }
 
-async fn install(state: &AppState, session: Session) -> Result<OpenedDatabase, CommandError> {
+pub(crate) async fn install(
+    state: &AppState,
+    session: Session,
+) -> Result<OpenedDatabase, CommandError> {
     let opened = session.describe(&state.store).await?;
     state.cancel_running();
     *state.session.write().await = Some(Arc::new(session));
@@ -295,6 +302,7 @@ pub async fn list_connections(
 pub async fn save_connection(
     mut profile: ConnectionProfile,
     password: Option<PasswordInput>,
+    ssh_secret: Option<PasswordInput>,
     state: State<'_, AppState>,
 ) -> Result<ConnectionProfile, CommandError> {
     profile
@@ -308,18 +316,22 @@ pub async fn save_connection(
             "unknown connection",
         ));
     }
-    if let Some(PasswordInput(password)) = password {
-        let secrets = Arc::clone(&state.secrets);
-        let key = connection_key(&profile.id);
-        tokio::task::spawn_blocking(move || {
-            if password.expose_secret().is_empty() {
-                secrets.delete(&key)
-            } else {
-                secrets.set(&key, &password)
-            }
-        })
-        .await
-        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+    for (input, key) in [
+        (password, connection_key(&profile.id)),
+        (ssh_secret, ssh_key(&profile.id)),
+    ] {
+        if let Some(PasswordInput(secret)) = input {
+            let secrets = Arc::clone(&state.secrets);
+            tokio::task::spawn_blocking(move || {
+                if secret.expose_secret().is_empty() {
+                    secrets.delete(&key)
+                } else {
+                    secrets.set(&key, &secret)
+                }
+            })
+            .await
+            .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+        }
     }
     state.store.save_connection(&profile).await?;
     Ok(profile)
@@ -334,11 +346,12 @@ pub async fn delete_connection(id: String, state: State<'_, AppState>) -> Result
             "unknown connection",
         ));
     }
-    let secrets = Arc::clone(&state.secrets);
-    let key = connection_key(&id);
-    tokio::task::spawn_blocking(move || secrets.delete(&key))
-        .await
-        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+    for key in [connection_key(&id), ssh_key(&id)] {
+        let secrets = Arc::clone(&state.secrets);
+        tokio::task::spawn_blocking(move || secrets.delete(&key))
+            .await
+            .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??;
+    }
     Ok(state.store.delete_connection(&id).await?)
 }
 
@@ -349,6 +362,7 @@ pub async fn delete_connection(id: String, state: State<'_, AppState>) -> Result
 pub async fn test_connection(
     profile: ConnectionProfile,
     password: Option<PasswordInput>,
+    ssh_secret: Option<PasswordInput>,
     state: State<'_, AppState>,
 ) -> Result<ServerInfo, CommandError> {
     let password = match password {
@@ -356,9 +370,88 @@ pub async fn test_connection(
         None if !profile.id.is_empty() => stored_password(&state, &profile.id).await?,
         None => None,
     };
-    let (db, info) = Database::connect(&profile, password.as_ref(), limits(&state)).await?;
+    let ssh_secret = match ssh_secret {
+        Some(PasswordInput(secret)) => Some(secret),
+        None if !profile.id.is_empty() => stored_secret(&state, ssh_key(&profile.id)).await?,
+        None => None,
+    };
+    let (db, info) = reach(&state, &profile, password.as_ref(), ssh_secret.as_ref()).await?;
     drop(db);
     Ok(info)
+}
+
+/// Connects directly, or through the profile's SSH bastion. An unknown bastion key is kept so
+/// `trust_host_key` can record it once the user has seen its fingerprint.
+pub(crate) async fn reach(
+    state: &AppState,
+    profile: &ConnectionProfile,
+    password: Option<&SecretString>,
+    ssh_secret: Option<&SecretString>,
+) -> Result<(Database, ServerInfo), CommandError> {
+    let Some(settings) = &profile.ssh else {
+        return Ok(Database::connect(profile, password, limits(state)).await?);
+    };
+    let known = KnownHosts::in_folder(&state.paths.data_dir);
+    let tunnel = ssh::open(
+        settings,
+        ssh_secret,
+        &known,
+        profile.host.trim(),
+        profile.port,
+    )
+    .await
+    .map_err(|error| {
+        let message = error.to_string();
+        match error {
+            SshError::UnknownHost { pending, .. } => {
+                *state
+                    .pending_host_key
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(*pending);
+                CommandError::new(ErrorCode::HostKeyUnknown, message)
+            }
+            SshError::Setup(_) => CommandError::new(ErrorCode::InvalidInput, message),
+            _ => CommandError::new(ErrorCode::ConnectFailed, message),
+        }
+    })?;
+    tracing::info!(bastion = %settings.host, "SSH tunnel open");
+    Ok(Database::connect_tunnelled(profile, password, limits(state), tunnel).await?)
+}
+
+/// The bastion key waiting for confirmation, with its host and fingerprint, for the dialog.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct PendingHostKey {
+    pub host: String,
+    pub port: u16,
+    pub fingerprint: String,
+}
+
+/// Records the bastion key the last connection found unknown, after the user compared its
+/// fingerprint. `fingerprint` must be the one shown, so a different key can never be trusted
+/// by mistake.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands arguments and state over by value.
+pub fn trust_host_key(
+    fingerprint: String,
+    state: State<'_, AppState>,
+) -> Result<PendingHostKey, CommandError> {
+    let pending = state
+        .pending_host_key
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .filter(|p| p.fingerprint == fingerprint)
+        .ok_or_else(|| CommandError::new(ErrorCode::InvalidInput, "no such host key to trust"))?;
+    KnownHosts::in_folder(&state.paths.data_dir)
+        .trust(&pending.host, pending.port, &pending.key)
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))?;
+    tracing::info!(host = %pending.host, fingerprint = %pending.fingerprint, "SSH host key trusted");
+    Ok(PendingHostKey {
+        host: pending.host,
+        port: pending.port,
+        fingerprint: pending.fingerprint,
+    })
 }
 
 /// Connects to a saved server and makes it the open database.
@@ -374,8 +467,9 @@ pub async fn open_connection(
         .await?
         .ok_or_else(|| CommandError::new(ErrorCode::InvalidInput, "unknown connection"))?;
     let password = stored_password(&state, &id).await?;
-    let session =
-        session::connect(&state.store, &profile, password.as_ref(), limits(&state)).await?;
+    let ssh_secret = stored_secret(&state, ssh_key(&id)).await?;
+    let (db, info) = reach(&state, &profile, password.as_ref(), ssh_secret.as_ref()).await?;
+    let session = session::from_server(&state.store, &profile, db, info).await?;
     install(&state, session).await
 }
 
@@ -453,8 +547,14 @@ pub async fn save_csv(
 }
 
 async fn stored_password(state: &AppState, id: &str) -> Result<Option<SecretString>, CommandError> {
+    stored_secret(state, connection_key(id)).await
+}
+
+async fn stored_secret(
+    state: &AppState,
+    key: String,
+) -> Result<Option<SecretString>, CommandError> {
     let secrets = Arc::clone(&state.secrets);
-    let key = connection_key(id);
     Ok(tokio::task::spawn_blocking(move || secrets.get(&key))
         .await
         .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))??)
@@ -566,7 +666,8 @@ pub async fn run_query(
             Ok(result)
         }
         Err(error) => {
-            tracing::info!(%error, "query failed");
+            tracing::info!(kind = error.kind(), "query failed");
+            tracing::debug!(%error, "query failed");
             remember(&state, &session, &sql, &Outcome::Failed(error.to_string())).await;
             Err(error.into())
         }

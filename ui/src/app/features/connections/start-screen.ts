@@ -1,14 +1,16 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 
 import { ConnectionsStore } from '../../core/connections.store';
-import { ConnectionProfile } from '../../core/ipc/types';
+import { COMMANDS } from '../../core/ipc/commands';
+import { ConnectionProfile, ImportPreview, errorMessage } from '../../core/ipc/types';
 import { SessionStore } from '../../core/session.store';
 import { ConnectionForm } from './connection-form';
+import { ImportForm } from './import-form';
 
 /** What shows when nothing is open: files on one side, saved servers on the other. */
 @Component({
   selector: 'app-start-screen',
-  imports: [ConnectionForm],
+  imports: [ConnectionForm, ImportForm],
   templateUrl: './start-screen.html',
   styleUrl: './start-screen.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -19,11 +21,24 @@ export class StartScreen implements OnInit {
 
   /** 'new', a profile being edited, or null when the list shows. */
   protected readonly form = signal<'new' | ConnectionProfile | null>(null);
+  /** The file picked for import, while its preview shows. */
+  protected readonly importing = signal<ImportPreview | null>(null);
+  private readonly commands = inject(COMMANDS);
+
   /** Id waiting for a second click to confirm deletion. */
   protected readonly confirmDelete = signal<string | null>(null);
 
   ngOnInit(): void {
     void this.connections.load();
+  }
+
+  protected async pickImport(): Promise<void> {
+    this.session.error.set(null);
+    try {
+      this.importing.set(await this.commands.pickImportFile());
+    } catch (error) {
+      this.session.error.set(errorMessage(error));
+    }
   }
 
   protected fileName(path: string): string {

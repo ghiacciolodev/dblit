@@ -21,6 +21,7 @@ pub mod prompt;
 pub mod quotes;
 pub mod select;
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -62,6 +63,10 @@ pub struct Settings {
     /// Tables the user is looking at in the diagram (selected or in focus): a question that
     /// names no table is about them.
     pub viewed: Vec<String>,
+    /// The model may not see values from the data (a model API, or the user said never): the
+    /// database's error messages are passed on with their quoted values replaced, as a
+    /// conversion error quotes the cell it failed on.
+    pub redact_values: bool,
 }
 
 /// An earlier question and the query that answered it.
@@ -94,6 +99,7 @@ impl Settings {
             statement_timeout,
             previous: None,
             viewed: Vec::new(),
+            redact_values: false,
         }
     }
 }
@@ -621,10 +627,64 @@ async fn run_candidate<P: Provider>(
             attempts: attempt + 1,
         })),
         Err(error) => Ok(Err((
-            vec![format!("the database refused it: {error}")],
+            vec![refusal(&error, settings, &db_schema_names(&footprint))],
             Some(footprint),
         ))),
     }
+}
+
+/// What goes back to the model when the database refused a query.
+fn refusal(error: &ExecError, settings: &Settings, names: &HashSet<String>) -> String {
+    let message = error.to_string();
+    let message = if settings.redact_values {
+        redact_quoted(&message, names)
+    } else {
+        message
+    };
+    format!("the database refused it: {message}")
+}
+
+/// The names a refusal may quote without revealing data: the tables and columns the query used.
+fn db_schema_names(footprint: &QueryFootprint) -> HashSet<String> {
+    footprint
+        .tables
+        .iter()
+        .flat_map(|t| [Some(t.name.clone()), t.alias.clone()])
+        .chain(footprint.columns.iter().map(|c| Some(c.column.clone())))
+        .flatten()
+        .map(|name| name.to_lowercase())
+        .collect()
+}
+
+/// Replaces every quoted part of `text` that is not one of `names` with `<value>`. Engines quote
+/// the value they failed on (`invalid input syntax for type integer: "Mario"`, `Could not
+/// convert string 'Mario'`) as well as identifiers; only the identifiers are schema.
+#[must_use]
+pub fn redact_quoted<S: std::hash::BuildHasher>(text: &str, names: &HashSet<String, S>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(['\'', '"', '`']) {
+        let quote = rest[start..].chars().next().unwrap_or('"');
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find(quote) else {
+            // An unclosed quote: everything after it may be the value.
+            out.push(quote);
+            out.push_str("<value>");
+            return out;
+        };
+        let inner = &after[..end];
+        out.push(quote);
+        if names.contains(&inner.to_lowercase()) {
+            out.push_str(inner);
+        } else {
+            out.push_str("<value>");
+        }
+        out.push(quote);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Temperature for the extra candidates: enough to vary the query, not enough to stray.
@@ -653,7 +713,11 @@ async fn vote<P: Provider>(
         Err(ExecError::Cancelled) => return Err(AssistError::Cancelled),
         Err(error) => {
             first_problem = Some((
-                vec![format!("the database refused it: {error}")],
+                vec![refusal(
+                    &error,
+                    settings,
+                    &db_schema_names(&first.footprint),
+                )],
                 Some(first.footprint),
             ));
         }

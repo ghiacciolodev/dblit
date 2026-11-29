@@ -1,5 +1,5 @@
 # Databases for local development. The app itself runs natively, never in a container.
-# Start with `just db-up`; `just db-up-all` adds the TLS profile.
+# Start with `just db-up`; `just db-up-all` adds the TLS and SSH profiles.
 name: dblit-dev
 
 services:
@@ -63,7 +63,50 @@ services:
       interval: 3s
       retries: 30
 
+  # A Postgres with no published port, on a network the host cannot reach: only the bastion can,
+  # so the app gets to it only through an SSH tunnel.
+  postgres-private:
+    profiles: [ssh]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: dblit_admin
+      POSTGRES_PASSWORD: ${DEV_PG_ADMIN_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RO_PASSWORD: ${DEV_PG_RO_PASSWORD:?missing in .env, run just setup}
+      DBLIT_RW_PASSWORD: ${DEV_PG_RW_PASSWORD:?missing in .env, run just setup}
+    volumes:
+      - pg-private-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dblit_admin -d shop"]
+      interval: 3s
+      retries: 30
+
+  # The SSH bastion: key login only, as user dblit with the key from `just ssh-keys`, and TCP
+  # forwarding on so the tunnel can reach postgres-private:5432. Its host key is made at first
+  # start and changes with `just db-reset`, which is how the changed-key block is tried.
+  bastion:
+    profiles: [ssh]
+    image: alpine:3.21
+    entrypoint: ["/bin/sh", "/scripts/start-bastion.sh"]
+    volumes:
+      - ./ssh/keys/dev_ed25519.pub:/keys/dev_ed25519.pub:ro
+      - ./scripts/start-bastion.sh:/scripts/start-bastion.sh:ro
+    networks: [default, private]
+    ports: ["127.0.0.1:${DEV_SSH_PORT:-2222}:22"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 3s
+      retries: 60
+
+networks:
+  default:
+  private:
+    internal: true # no traffic to the outside world or from the host
+
 volumes:
   pg-data:
   mysql-data:
   pg-tls-data:
+  pg-private-data:

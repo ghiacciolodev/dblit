@@ -18,6 +18,9 @@ pub struct ConnectionProfile {
     pub database: String,
     pub username: String,
     pub tls: TlsSettings,
+    /// Reach the server through an SSH bastion; host and port are then as the bastion sees them.
+    #[serde(default)]
+    pub ssh: Option<super::ssh::SshSettings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +126,11 @@ impl ConnectionProfile {
         if self.port == 0 {
             return Err("port must be between 1 and 65535".into());
         }
+        if let Some(ssh) = &self.ssh {
+            text("SSH host", &ssh.host, true)?;
+            text("SSH user", &ssh.user, true)?;
+            ssh.validate()?;
+        }
         for (name, path) in [
             ("CA certificate", &self.tls.ca_file),
             ("client certificate", &self.tls.client_cert_file),
@@ -152,6 +160,7 @@ pub(crate) fn sample(host: &str) -> ConnectionProfile {
         database: "shop".into(),
         username: "dblit_ro".into(),
         tls: TlsSettings::default(),
+        ssh: None,
     }
 }
 

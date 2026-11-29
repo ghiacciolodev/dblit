@@ -145,7 +145,7 @@ impl Store {
     pub async fn connections(&self) -> Result<Vec<ConnectionProfile>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, name, engine, host, port, database, username, tls_mode,
-                    ca_file, client_cert_file, client_key_file
+                    ca_file, client_cert_file, client_key_file, ssh
              FROM connections ORDER BY name COLLATE NOCASE",
         )
         .fetch_all(&self.pool)
@@ -159,7 +159,7 @@ impl Store {
     pub async fn connection(&self, id: &str) -> Result<Option<ConnectionProfile>, StoreError> {
         let row = sqlx::query(
             "SELECT id, name, engine, host, port, database, username, tls_mode,
-                    ca_file, client_cert_file, client_key_file
+                    ca_file, client_cert_file, client_key_file, ssh
              FROM connections WHERE id = ?",
         )
         .bind(id)
@@ -176,14 +176,14 @@ impl Store {
     pub async fn save_connection(&self, profile: &ConnectionProfile) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO connections (id, name, engine, host, port, database, username, tls_mode,
-                                      ca_file, client_cert_file, client_key_file, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      ca_file, client_cert_file, client_key_file, created_at, ssh)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET
                  name = excluded.name, engine = excluded.engine, host = excluded.host,
                  port = excluded.port, database = excluded.database, username = excluded.username,
                  tls_mode = excluded.tls_mode, ca_file = excluded.ca_file,
                  client_cert_file = excluded.client_cert_file,
-                 client_key_file = excluded.client_key_file",
+                 client_key_file = excluded.client_key_file, ssh = excluded.ssh",
         )
         .bind(&profile.id)
         .bind(&profile.name)
@@ -197,6 +197,12 @@ impl Store {
         .bind(&profile.tls.client_cert_file)
         .bind(&profile.tls.client_key_file)
         .bind(now_ms())
+        .bind(
+            profile
+                .ssh
+                .as_ref()
+                .and_then(|ssh| serde_json::to_string(ssh).ok()),
+        )
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -657,6 +663,11 @@ fn profile_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionProfile, 
             client_cert_file: row.try_get(9)?,
             client_key_file: row.try_get(10)?,
         },
+        // Unreadable settings, from a later version, count as none: the profile still opens
+        // for editing.
+        ssh: row
+            .try_get::<Option<String>, _>(11)?
+            .and_then(|text| serde_json::from_str(&text).ok()),
     })
 }
 
@@ -853,9 +864,18 @@ mod tests {
                 mode: TlsMode::NoVerify,
                 ..TlsSettings::default()
             },
+            ssh: None,
         };
         store.save_connection(&profile).await.unwrap();
         profile.name = "Shop (prod)".into();
+        profile.ssh = Some(crate::connect::ssh::SshSettings {
+            host: "bastion.example.com".into(),
+            port: 2222,
+            user: "dev".into(),
+            auth: crate::connect::ssh::SshAuth::KeyFile {
+                path: "/home/dev/.ssh/id_ed25519".into(),
+            },
+        });
         store.save_connection(&profile).await.unwrap();
         assert_eq!(store.connections().await.unwrap(), [profile.clone()]);
 

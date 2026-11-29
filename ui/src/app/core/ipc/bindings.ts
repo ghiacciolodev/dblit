@@ -29,17 +29,23 @@ export const commands = {
 	 *  Creates or updates a connection. `password`: `None` keeps the stored one, an empty string
 	 *  removes it (for servers that authenticate otherwise), anything else replaces it.
 	 */
-	saveConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ConnectionProfile_Serialize>("save_connection", { profile, password }, options),
+	saveConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, sshSecret: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ConnectionProfile_Serialize>("save_connection", { profile, password, sshSecret }, options),
 	deleteConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_connection", { id }, options),
 	/**
 	 *  Connects with the given settings, reports what it found and disconnects. With no password
 	 *  given, a saved connection uses the one in the keychain.
 	 */
-	testConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ServerInfo>("test_connection", { profile, password }, options),
+	testConnection: (profile: ConnectionProfile_Deserialize, password: PasswordInput | null, sshSecret: PasswordInput | null, options?: InvokeOptions) => __TAURI_INVOKE<ServerInfo>("test_connection", { profile, password, sshSecret }, options),
 	/**  Connects to a saved server and makes it the open database. */
 	openConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("open_connection", { id }, options),
 	/**  Native picker for a certificate or key file. The webview only receives the chosen path. */
 	pickCertificate: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_certificate", undefined, options),
+	/**
+	 *  Records the bastion key the last connection found unknown, after the user compared its
+	 *  fingerprint. `fingerprint` must be the one shown, so a different key can never be trusted
+	 *  by mistake.
+	 */
+	trustHostKey: (fingerprint: string, options?: InvokeOptions) => __TAURI_INVOKE<PendingHostKey>("trust_host_key", { fingerprint }, options),
 	/**
 	 *  Saves an exported result where the user picks in the system dialog. The webview builds the
 	 *  text from the rows it shows; it never chooses the path. `Ok(false)` when the user cancels.
@@ -50,6 +56,15 @@ export const commands = {
 	 *  of the diagram formats. `Ok(false)` when the user cancels.
 	 */
 	saveExport: (contents: number[], fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("save_export", { contents, fileName }, options),
+	/**  Asks the user for a file to import and shows how it would be read. `None` when cancelled. */
+	pickImportFile: (options?: InvokeOptions) => __TAURI_INVOKE<ImportPreview_Serialize | null>("pick_import_file", undefined, options),
+	/**  The picked file read again with the options the user changed. */
+	previewImport: (options: ImportOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<ImportPreview_Serialize>("preview_import", { options }, _options),
+	/**
+	 *  Imports the picked file into a new database in the app's data folder and opens it, read-only
+	 *  like any other.
+	 */
+	importFile: (options: ImportOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize>("import_file", { options }, _options),
 	closeDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_database", undefined, options),
 	/**
 	 *  Finds the tables, columns and joins a query uses. Runs on the blocking pool because it is
@@ -364,6 +379,8 @@ export type ConnectionProfile_Deserialize = {
 	database: string,
 	username: string,
 	tls: TlsSettings_Deserialize,
+	/**  Reach the server through an SSH bastion; host and port are then as the bastion sees them. */
+	ssh?: SshSettings | null,
 };
 
 export type ConnectionProfile_Serialize = {
@@ -376,6 +393,8 @@ export type ConnectionProfile_Serialize = {
 	database: string,
 	username: string,
 	tls: TlsSettings_Serialize,
+	/**  Reach the server through an SSH bastion; host and port are then as the bastion sees them. */
+	ssh: SshSettings | null,
 };
 
 /**  Conditions shown for as long as the connection stays open. */
@@ -464,6 +483,11 @@ export type Diagnostic_Serialize = {
 export type Dialect = "sqlite" | "duckdb" | "postgres" | "mysql";
 
 export type ErrorCode = "no_database" | "open_failed" | "connect_failed" | "keychain" | "introspection_failed" | "invalid_input" | "not_allowed" | "query_refused" | "query_failed" | 
+/**
+ *  The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
+ *  `trust_host_key` records it once the user confirms.
+ */
+"host_key_unknown" | 
 /**  Ollama is not running or the model is not installed. */
 "model_unavailable" | 
 /**  The model answered with an error or something unusable. */
@@ -483,6 +507,8 @@ export type ExplainCostThreshold_Serialize = {
 	postgres: PositiveCost,
 	mysql: PositiveCost,
 };
+
+export type FileKind = "csv" | "parquet" | "excel";
 
 export type General = General_Serialize | General_Deserialize;
 
@@ -517,6 +543,60 @@ export type HistoryEntry_Serialize = {
 };
 
 export type HttpUrl = string;
+
+/**  What the user can change before importing; `None` lets dblit guess. */
+export type ImportOptions = ImportOptions_Serialize | ImportOptions_Deserialize;
+
+/**  What the user can change before importing; `None` lets dblit guess. */
+export type ImportOptions_Deserialize = {
+	/**  One character, for CSV and TSV. */
+	delimiter?: string | null,
+	/**  Whether the first row holds the column names (CSV and Excel). */
+	header?: boolean | null,
+	/**  The sheet of a workbook; the first one by default. */
+	sheet?: string | null,
+	/**  The table to create; from the file name by default. */
+	table?: string | null,
+};
+
+/**  What the user can change before importing; `None` lets dblit guess. */
+export type ImportOptions_Serialize = {
+	/**  One character, for CSV and TSV. */
+	delimiter: string | null,
+	/**  Whether the first row holds the column names (CSV and Excel). */
+	header: boolean | null,
+	/**  The sheet of a workbook; the first one by default. */
+	sheet: string | null,
+	/**  The table to create; from the file name by default. */
+	table: string | null,
+};
+
+/**  The first rows of a file as they would be imported, with what was guessed about it. */
+export type ImportPreview = ImportPreview_Serialize | ImportPreview_Deserialize;
+
+/**  The first rows of a file as they would be imported, with what was guessed about it. */
+export type ImportPreview_Deserialize = {
+	kind: FileKind,
+	delimiter?: string | null,
+	header: boolean,
+	sheets: string[],
+	sheet?: string | null,
+	table: string,
+	columns: PreviewColumn[],
+	rows: Cell[][],
+};
+
+/**  The first rows of a file as they would be imported, with what was guessed about it. */
+export type ImportPreview_Serialize = {
+	kind: FileKind,
+	delimiter: string | null,
+	header: boolean,
+	sheets: string[],
+	sheet: string | null,
+	table: string,
+	columns: PreviewColumn[],
+	rows: Cell[][],
+};
 
 export type Index = {
 	name: string,
@@ -754,7 +834,20 @@ export type OpenedDatabase_Serialize = {
  */
 export type PasswordInput = string;
 
+/**  The bastion key waiting for confirmation, with its host and fingerprint, for the dialog. */
+export type PendingHostKey = {
+	host: string,
+	port: number,
+	fingerprint: string,
+};
+
 export type PositiveCost = number | null;
+
+export type PreviewColumn = {
+	name: string,
+	/**  The type the column will have, as DuckDB names it. */
+	data_type: string,
+};
 
 /**  An earlier question and the query that answered it. */
 export type Previous = {
@@ -928,6 +1021,28 @@ export type ServerInfo = {
 };
 
 export type Severity = "error" | "warning";
+
+export type SshAuth = 
+/**
+ *  The keys loaded in the SSH agent: Pageant or the OpenSSH agent on Windows, `ssh-agent`
+ *  elsewhere.
+ */
+{ kind: "agent" } | 
+/**  A private key file; its passphrase, if any, is the saved secret. */
+{ kind: "key_file"; path: string } | 
+/**  A password, as a last resort. */
+{ kind: "password" };
+
+/**
+ *  How to reach the bastion. Saved with the connection; the password or key passphrase lives in
+ *  the system keychain.
+ */
+export type SshSettings = {
+	host: string,
+	port: number,
+	user: string,
+	auth: SshAuth,
+};
 
 /**  Progress, streamed to the interface as it happens. */
 export type Step = 

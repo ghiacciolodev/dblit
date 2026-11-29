@@ -106,7 +106,12 @@ pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantSta
         api_service: settings.api.service,
         api_url: settings.api.url.as_str().to_owned(),
         api_model: settings.api.model.as_str().to_owned(),
-        key_set: secrets::api_key(state.secrets.as_ref(), settings.api.service).is_some(),
+        key_set: secrets::api_key(
+            state.secrets.as_ref(),
+            settings.api.service,
+            settings.api.url.as_str(),
+        )
+        .is_some(),
         keys_saved: ApiService::ALL
             .into_iter()
             .filter(|&s| {
@@ -163,8 +168,10 @@ pub async fn save_model_settings(
                 "invalid API key",
             ));
         }
-        state.secrets.set(
-            &secrets::api_key_entry(choice.api_service),
+        secrets::save_api_key(
+            state.secrets.as_ref(),
+            choice.api_service,
+            &choice.api_url,
             &SecretString::from(key.to_owned()),
         )?;
     }
@@ -192,7 +199,7 @@ pub async fn check_api(
     let (mut settings, _) = state.active_model();
     settings.provider = ProviderKind::Api;
     settings.api.service = choice.api_service;
-    settings.api.url = config::ApiUrl::try_from(choice.api_url).map_err(invalid)?;
+    settings.api.url = config::ApiUrl::try_from(choice.api_url.clone()).map_err(invalid)?;
     // The model does not matter for the listing; an empty field must not block the check.
     if let Ok(model) = config::ModelName::try_from(choice.api_model) {
         settings.api.model = model;
@@ -202,7 +209,8 @@ pub async fn check_api(
             return Err(invalid("invalid API key".into()));
         }
         Some(key) => Some(SecretString::from(key.to_owned())),
-        None => secrets::api_key(state.secrets.as_ref(), choice.api_service),
+        // The saved key only for the host it was saved for: this check never sends it elsewhere.
+        None => secrets::api_key(state.secrets.as_ref(), choice.api_service, &choice.api_url),
     };
     let model = Model::from_config(&settings, None, key)?;
     Ok(model.list_models().await?)
@@ -226,7 +234,7 @@ pub async fn forget_api_key(
     service: ApiService,
     state: State<'_, AppState>,
 ) -> Result<AssistantStatus, CommandError> {
-    state.secrets.delete(&secrets::api_key_entry(service))?;
+    secrets::forget_api_key(state.secrets.as_ref(), service)?;
     let (settings, _) = state.active_model();
     rebuild_model(&state, settings)?;
     assistant_status(state).await
@@ -234,7 +242,13 @@ pub async fn forget_api_key(
 
 fn rebuild_model(state: &AppState, settings: config::Llm) -> Result<(), CommandError> {
     let key = (settings.provider == ProviderKind::Api)
-        .then(|| secrets::api_key(state.secrets.as_ref(), settings.api.service))
+        .then(|| {
+            secrets::api_key(
+                state.secrets.as_ref(),
+                settings.api.service,
+                settings.api.url.as_str(),
+            )
+        })
         .flatten();
     let model = Model::from_config(&settings, None, key)?;
     state.set_active_model(settings, model);
@@ -316,6 +330,7 @@ pub async fn ask_assistant(
     // Values are data. A model API never sees them: it gets the schema and the notes. A local
     // model may, unless the user said never.
     let allow_values = model.may_see_values(config.privacy.sample_rows_to_model);
+    settings.redact_values = !allow_values;
     let known = session
         .facts(
             &state.store,

@@ -1,4 +1,8 @@
-@if (form(); as current) {
+@if (importing(); as preview) {
+  <div class="center">
+    <app-import-form [preview]="preview" (cancelled)="importing.set(null)" />
+  </div>
+} @else if (form(); as current) {
   <div class="center">
     <app-connection-form
       [editing]="editing()"
@@ -21,6 +25,16 @@
         i18n="@@app.open"
       >
         Open file...
+      </button>
+      <button
+        type="button"
+        (click)="pickImport()"
+        [disabled]="session.opening()"
+        title="CSV, TSV, Parquet or Excel, copied into a new database"
+        i18n-title="@@start.importTitle"
+        i18n="@@start.import"
+      >
+        Import file...
       </button>
       @if (session.recent().length > 0) {
         <h3 i18n="@@app.recent">Recent</h3>

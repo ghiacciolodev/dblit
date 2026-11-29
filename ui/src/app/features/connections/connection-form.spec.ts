@@ -114,4 +114,70 @@ describe('ConnectionForm', () => {
 
     expect(el.textContent).toContain('password authentication failed');
   });
+
+  it('saves a tunnel through an SSH bastion with its passphrase', async () => {
+    const secrets: (string | null)[] = [];
+    const { el, fixture, sent, type, click } = render(connection, {
+      saveConnection: async (profile, password, sshSecret) => {
+        sent.push({ profile: profile as ConnectionProfile, password });
+        secrets.push(sshSecret);
+        return profile as ConnectionProfile;
+      },
+      pickCertificate: async () => 'C:/keys/id_ed25519',
+    });
+
+    const enable = el.querySelector('details.advanced input[type=checkbox]') as HTMLInputElement;
+    enable.click();
+    fixture.detectChanges();
+    type('#ssh-host', 'bastion.example.com');
+    type('#ssh-user', 'dev');
+    type('#ssh-auth', 'key_file');
+    click('Choose...');
+    await settle();
+    fixture.detectChanges();
+    type('#ssh-secret', 'phrase');
+    click('Save');
+    await settle();
+
+    expect(sent[0].profile.ssh).toEqual({
+      host: 'bastion.example.com',
+      port: 22,
+      user: 'dev',
+      auth: { kind: 'key_file', path: 'C:/keys/id_ed25519' },
+    });
+    expect(secrets).toEqual(['phrase']);
+  });
+
+  it('trusts an unknown bastion key only after showing it, then tests again', async () => {
+    let known = false;
+    const trusted: string[] = [];
+    const { el, fixture, click } = render(connection, {
+      testConnection: async () => {
+        if (!known) {
+          throw {
+            code: 'host_key_unknown',
+            message: 'the SSH host bastion is not known; its key fingerprint is SHA256:abc+/123=',
+          };
+        }
+        return serverInfo;
+      },
+      trustHostKey: async (fingerprint) => {
+        trusted.push(fingerprint);
+        known = true;
+        return { host: 'bastion', port: 22, fingerprint };
+      },
+    });
+
+    click('Test');
+    await settle();
+    fixture.detectChanges();
+    expect(el.textContent).toContain('SHA256:abc+/123=');
+    expect(trusted).toEqual([]);
+
+    click('Trust this key and test again');
+    await settle();
+    fixture.detectChanges();
+    expect(trusted).toEqual(['SHA256:abc+/123=']);
+    expect(el.textContent).toContain('version 17.2');
+  });
 });

@@ -35,7 +35,11 @@ pub async fn run(
     let provider = Model::from_config(
         llm,
         model,
-        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore, llm.api.service),
+        dblit_core::secrets::api_key(
+            &dblit_core::secrets::KeychainStore,
+            llm.api.service,
+            llm.api.url.as_str(),
+        ),
     )?;
     let model = provider.model().to_owned();
     let mut settings = Settings::new(
@@ -50,6 +54,7 @@ pub async fn run(
     }
 
     // A model API gets the schema and the notes, never values read from the data.
+    settings.redact_values = !provider.may_see_values(config.privacy.sample_rows_to_model);
     let mut facts = if provider.may_see_values(config.privacy.sample_rows_to_model) {
         dblit_core::assistant::facts::gather(&db, &schema, &CancellationToken::new()).await
     } else {

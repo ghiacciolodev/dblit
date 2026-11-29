@@ -44,7 +44,11 @@ pub async fn run(
     let provider = Model::from_config(
         llm,
         model,
-        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore, llm.api.service),
+        dblit_core::secrets::api_key(
+            &dblit_core::secrets::KeychainStore,
+            llm.api.service,
+            llm.api.url.as_str(),
+        ),
     )?;
     // The same rule as for questions: a model API gets the schema and the notes, never values.
     let mut known = if provider.may_see_values(config.privacy.sample_rows_to_model) {

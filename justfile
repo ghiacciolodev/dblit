@@ -32,20 +32,25 @@ env:
 certs:
     {{ dev_tool }} certs
 
+# A key pair for the development SSH bastion, in dev/ssh/keys (ignored by git)
+ssh-keys:
+    {{ dev_tool }} ssh-keys
+
 # Start Postgres and MySQL with the sample data and wait until they accept connections
 db-up:
     {{ compose }} up -d --wait postgres mysql
 
-# Also start the Postgres that only accepts TLS (port 54321)
-db-up-all:
-    {{ compose }} --profile tls up -d --wait
+# Also start the Postgres that only accepts TLS (port 54321) and the SSH bastion (port 2222)
+# with the Postgres behind it
+db-up-all: ssh-keys
+    {{ compose }} --profile tls --profile ssh up -d --wait
 
 db-down:
-    {{ compose }} --profile tls down
+    {{ compose }} --profile tls --profile ssh down
 
 # Delete the containers' data and start again from the sample
 db-reset: && seed db-up
-    {{ compose }} --profile tls down -v
+    {{ compose }} --profile tls --profile ssh down -v
 
 # Print the version of every tool the project needs and the size of the build cache
 doctor: && cache-size

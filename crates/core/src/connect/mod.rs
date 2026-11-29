@@ -7,6 +7,7 @@
 mod privileges;
 mod profile;
 mod server;
+pub mod ssh;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -104,6 +105,8 @@ pub(crate) struct DuckdbHandle {
 pub struct Database {
     kind: DbKind,
     engine: Engine,
+    /// The SSH tunnel the connections go through; it closes when the database does.
+    _tunnel: Option<ssh::Tunnel>,
 }
 
 impl std::fmt::Debug for Database {
@@ -136,7 +139,11 @@ impl Database {
                 interrupt,
             })
         };
-        Ok(Self { kind, engine })
+        Ok(Self {
+            kind,
+            engine,
+            _tunnel: None,
+        })
     }
 
     /// Connects to a Postgres or MySQL server in a read-only session and reports what the
@@ -157,7 +164,58 @@ impl Database {
             ServerEngine::Postgres => DbKind::Postgres,
             ServerEngine::Mysql => DbKind::Mysql,
         };
-        Ok((Self { kind, engine }, info))
+        Ok((
+            Self {
+                kind,
+                engine,
+                _tunnel: None,
+            },
+            info,
+        ))
+    }
+
+    /// Connects through an open SSH tunnel: the drivers talk to its local port, and the tunnel
+    /// carries the traffic to `profile.host` as the bastion sees it.
+    ///
+    /// The server's TLS certificate names its real host, never `127.0.0.1`, so it cannot be
+    /// verified at the tunnel's end: `verify` is refused, `auto` uses TLS when the server offers
+    /// it. The bastion's own key is always verified.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::connect`], and for a profile that asks to verify the certificate.
+    pub async fn connect_tunnelled(
+        profile: &ConnectionProfile,
+        password: Option<&SecretString>,
+        limits: ServerLimits,
+        tunnel: ssh::Tunnel,
+    ) -> Result<(Self, ServerInfo), ConnectError> {
+        profile.validate().map_err(ConnectError::Invalid)?;
+        if profile.tls.mode == TlsMode::Verify {
+            return Err(ConnectError::Invalid(
+                "the certificate cannot be verified through an SSH tunnel, as it names the \
+                 server and not the tunnel: choose TLS \"auto\" or \"no verification\"; the \
+                 tunnel itself is encrypted and the bastion's key is checked"
+                    .into(),
+            ));
+        }
+        let mut local = profile.clone();
+        "127.0.0.1".clone_into(&mut local.host);
+        local.port = tunnel.local_port;
+        local.ssh = None;
+        let (engine, info) = server::connect(&local, password, limits).await?;
+        let kind = match profile.engine {
+            ServerEngine::Postgres => DbKind::Postgres,
+            ServerEngine::Mysql => DbKind::Mysql,
+        };
+        Ok((
+            Self {
+                kind,
+                engine,
+                _tunnel: Some(tunnel),
+            },
+            info,
+        ))
     }
 
     #[must_use]
@@ -190,7 +248,9 @@ fn open_duckdb(path: &Path) -> Result<duckdb::Connection, duckdb::Error> {
         .access_mode(duckdb::AccessMode::ReadOnly)?
         // No file reads outside the database (read_csv, ATTACH ...) and no extension downloads.
         .enable_external_access(false)?
-        .enable_autoload_extension(false)?;
+        .enable_autoload_extension(false)?
+        // No SET can change any of this afterwards, nor point spill files somewhere else.
+        .with("lock_configuration", "true")?;
     duckdb::Connection::open_with_flags(path, config)
 }
 

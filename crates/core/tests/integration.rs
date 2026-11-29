@@ -162,6 +162,7 @@ fn profile(engine: ServerEngine, port: u16, user: &str) -> ConnectionProfile {
         database: "shop".into(),
         username: user.into(),
         tls: TlsSettings::default(),
+        ssh: None,
     }
 }
 

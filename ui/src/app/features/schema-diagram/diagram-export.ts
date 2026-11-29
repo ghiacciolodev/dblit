@@ -201,29 +201,27 @@ export async function svgToPng(
   scale = 2,
 ): Promise<Uint8Array> {
   const image = new Image();
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  try {
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('the diagram could not be drawn'));
-      image.src = url;
-    });
-    // Browsers cap canvas size; a huge schema is drawn smaller rather than not at all.
-    const factor = Math.min(scale, 16_000 / Math.max(width, height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(width * factor);
-    canvas.height = Math.round(height * factor);
-    const context = canvas.getContext('2d');
-    if (!context) {
-      throw new Error('no canvas to draw on');
-    }
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) {
-      throw new Error('the PNG could not be made');
-    }
-    return new Uint8Array(await blob.arrayBuffer());
-  } finally {
-    URL.revokeObjectURL(url);
+  // A data: URL, not a blob: one: the app's content security policy allows images only from
+  // itself and data:, and a blob: image would be refused in the real window.
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error('the diagram could not be drawn'));
+    image.src = url;
+  });
+  // Browsers cap canvas size; a huge schema is drawn smaller rather than not at all.
+  const factor = Math.min(scale, 16_000 / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * factor);
+  canvas.height = Math.round(height * factor);
+  const context = canvas.getContext('2d');
+  if (!context) {
+    throw new Error('no canvas to draw on');
   }
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) {
+    throw new Error('the PNG could not be made');
+  }
+  return new Uint8Array(await blob.arrayBuffer());
 }

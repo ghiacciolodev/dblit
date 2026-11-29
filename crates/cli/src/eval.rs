@@ -126,13 +126,18 @@ pub async fn run(config: &Config, options: &Options) -> anyhow::Result<()> {
     let provider = Model::from_config(
         llm,
         options.model.as_deref(),
-        dblit_core::secrets::api_key(&dblit_core::secrets::KeychainStore, llm.api.service),
+        dblit_core::secrets::api_key(
+            &dblit_core::secrets::KeychainStore,
+            llm.api.service,
+            llm.api.url.as_str(),
+        ),
     )?;
     let model = provider.model().to_owned();
     let timeout = Duration::from_millis(u64::from(config.limits.statement_timeout_ms.get()));
-    let settings = settings_for(config, options, &model, timeout);
+    let mut settings = settings_for(config, options, &model, timeout);
     // The same rule as the app: a model API gets the schema and the notes, never values.
     let values = provider.may_see_values(config.privacy.sample_rows_to_model);
+    settings.redact_values = !values;
     let (facts, notes_file) = facts_for(&db, &schema, options, values).await?;
 
     print_header(cases.len(), &model, &settings, notes_file.as_deref());

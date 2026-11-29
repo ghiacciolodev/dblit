@@ -235,6 +235,7 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
     appInfo: async () => info,
     getConfig: async () => snapshot(),
     setLanguage: async (language) => (language === 'it' ? 'it' : 'en'),
+    setTheme: async () => null,
     checkUpdate: async () => null,
     installUpdate: async () => null,
     currentDatabase: async () => null,

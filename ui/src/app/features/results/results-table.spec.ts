@@ -53,18 +53,42 @@ describe('ResultsTable', () => {
     const el = fixture.nativeElement as HTMLElement;
     session.result.set(result);
     fixture.detectChanges();
-    const button = (text: string) =>
-      [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+    // Both live in the Export menu of the results toolbar.
+    const choose = async (label: string) => {
+      const trigger = [...el.querySelectorAll<HTMLButtonElement>('button[aria-haspopup]')].find(
+        (b) => b.textContent?.includes('Export'),
+      )!;
+      trigger.click();
+      fixture.detectChanges();
+      [...el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((b) => b.textContent?.includes(label))!
+        .click();
+      await settle();
+      fixture.detectChanges();
+    };
 
-    button('Export CSV').click();
-    await settle();
-    button('Copy').click();
-    await settle();
-    fixture.detectChanges();
+    await choose('Save as CSV...');
+    await choose('Copy as table');
 
     expect(saved).toEqual([{ contents: toCsv(result), name: 'result.csv' }]);
     expect(writeText).toHaveBeenCalledWith(toTsv(result));
     expect(el.textContent).toContain('Copied.');
+  });
+
+  it('clears the results and keeps the query', () => {
+    const { session, fixture, el } = render();
+    session.query.set('SELECT 1');
+    session.result.set(result);
+    fixture.detectChanges();
+
+    [...el.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === 'Clear')!
+      .click();
+    fixture.detectChanges();
+
+    expect(session.result()).toBeNull();
+    expect(session.query()).toBe('SELECT 1');
+    expect(el.textContent).toContain('Run a query');
   });
 
   it('says when rows were cut', () => {

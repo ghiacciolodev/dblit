@@ -1,6 +1,9 @@
-<div class="toolbar">
+<div class="toolbar" role="toolbar" aria-label="Query" i18n-aria-label="@@editor.toolbar">
   @if (session.running()) {
-    <button type="button" (click)="session.cancel()" i18n="@@editor.cancel">Stop</button>
+    <button type="button" class="primary" (click)="session.cancel()" title="Esc">
+      <app-icon name="stop" />
+      <span i18n="@@editor.cancel">Stop</span>
+    </button>
   } @else {
     <button
       type="button"
@@ -9,13 +12,32 @@
       [disabled]="!session.query().trim()"
       title="Ctrl+Enter"
       i18n-title="@@editor.runShortcut"
-      i18n="@@editor.run"
     >
-      Run
+      <app-icon name="play" />
+      <span i18n="@@editor.run">Run</span>
     </button>
   }
-  <button type="button" (click)="session.format()" title="Shift+Alt+F" i18n="@@editor.format">
-    Format
+  <button
+    type="button"
+    class="tool"
+    (click)="session.format()"
+    [disabled]="!session.query().trim()"
+    title="Format the query, one clause per line (Shift+Alt+F)"
+    i18n-title="@@editor.formatTitle"
+  >
+    <app-icon name="format" />
+    <span i18n="@@editor.format">Format</span>
+  </button>
+  <button
+    type="button"
+    class="tool"
+    (click)="session.clearQuery()"
+    [disabled]="!session.query() || session.running()"
+    title="Empty the editor; Ctrl+Z brings the query back"
+    i18n-title="@@editor.clearTitle"
+  >
+    <app-icon name="clear" />
+    <span i18n="@@editor.clear">Clear</span>
   </button>
 
   <span class="status" aria-live="polite">

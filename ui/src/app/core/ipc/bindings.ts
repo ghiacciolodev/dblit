@@ -14,6 +14,8 @@ export const commands = {
 	 *  `it`); the page then loads the interface built for it.
 	 */
 	setLanguage: (language: Language, options?: InvokeOptions) => __TAURI_INVOKE<string>("set_language", { language }, options),
+	/**  Saves the theme in `config.toml`; the page applies it at once. */
+	setTheme: (theme: Theme, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_theme", { theme }, options),
 	/**
 	 *  Whether a newer version is out. `None` when this is the newest, when updates are turned off
 	 *  (`general.check_updates = false`) and in development builds, which have nothing to update.

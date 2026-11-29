@@ -19,12 +19,28 @@ export class AppStore {
   readonly snapshot = signal<ConfigSnapshot | null>(null);
   readonly loadError = signal<string | null>(null);
 
-  readonly theme = computed<Theme>(() => this.snapshot()?.config.general.theme ?? 'system');
+  /** Chosen in this session from the View menu, before the configuration is read again. */
+  private readonly chosenTheme = signal<Theme | null>(null);
+  readonly theme = computed<Theme>(
+    () => this.chosenTheme() ?? this.snapshot()?.config.general.theme ?? 'system',
+  );
   /** The language chosen in the configuration; `system` follows the operating system. */
   readonly language = computed<Language>(
     () => this.snapshot()?.config.general.language ?? 'system',
   );
   readonly warnings = computed(() => this.snapshot()?.warnings ?? []);
+
+  /** Applies the theme at once and saves it; on failure the previous one comes back. */
+  async setTheme(theme: Theme): Promise<void> {
+    const before = this.chosenTheme();
+    this.chosenTheme.set(theme);
+    try {
+      await this.commands.setTheme(theme);
+    } catch (error) {
+      this.chosenTheme.set(before);
+      throw error;
+    }
+  }
 
   /** Looks for a newer version. Offline or with updates off this quietly finds nothing. */
   async checkUpdate(): Promise<void> {

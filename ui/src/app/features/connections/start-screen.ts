@@ -1,16 +1,25 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  inject,
+  signal,
+} from '@angular/core';
 
 import { ConnectionsStore } from '../../core/connections.store';
 import { COMMANDS } from '../../core/ipc/commands';
 import { ConnectionProfile, ImportPreview, errorMessage } from '../../core/ipc/types';
 import { SessionStore } from '../../core/session.store';
+import { UiCommands } from '../../core/ui-commands';
+import { Icon } from '../../shared/icon';
 import { ConnectionForm } from './connection-form';
 import { ImportForm } from './import-form';
 
 /** What shows when nothing is open: files on one side, saved servers on the other. */
 @Component({
   selector: 'app-start-screen',
-  imports: [ConnectionForm, ImportForm],
+  imports: [ConnectionForm, ImportForm, Icon],
   templateUrl: './start-screen.html',
   styleUrl: './start-screen.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -28,8 +37,28 @@ export class StartScreen implements OnInit {
   /** Id waiting for a second click to confirm deletion. */
   protected readonly confirmDelete = signal<string | null>(null);
 
+  private readonly ui = inject(UiCommands);
+
+  constructor() {
+    this.ui.register(
+      {
+        'start.import': () => this.pickImport(),
+        'start.newConnection': () => this.form.set('new'),
+      },
+      inject(DestroyRef),
+    );
+  }
+
   ngOnInit(): void {
     void this.connections.load();
+    // Chosen from the menu while a database was open: it closed, and the screen opens on it.
+    const pending = this.ui.pendingStart();
+    this.ui.pendingStart.set(null);
+    if (pending === 'newConnection') {
+      this.form.set('new');
+    } else if (pending === 'import') {
+      void this.pickImport();
+    }
   }
 
   protected async pickImport(): Promise<void> {

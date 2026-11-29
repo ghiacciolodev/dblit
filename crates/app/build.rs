@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "app_info",
     "get_config",
     "set_language",
+    "set_theme",
     "check_update",
     "install_update",
     "current_database",

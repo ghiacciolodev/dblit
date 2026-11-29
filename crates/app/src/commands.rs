@@ -227,6 +227,18 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigSnapshot {
     }
 }
 
+/// Saves the theme in `config.toml`; the page applies it at once.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands state over by value.
+pub fn set_theme(
+    theme: dblit_core::config::Theme,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    dblit_core::config::save_theme(&state.paths.config_file, theme)
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))
+}
+
 /// Saves the interface language in `config.toml` and returns the one to show now (`en` or
 /// `it`); the page then loads the interface built for it.
 #[tauri::command]

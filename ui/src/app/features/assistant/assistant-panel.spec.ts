@@ -49,6 +49,23 @@ async function ask(el: HTMLElement, fixture: { detectChanges(): void }, text: st
 }
 
 describe('AssistantPanel', () => {
+  it('suggests a question about real tables and writes it in with Tab', async () => {
+    const { el, fixture } = await render();
+    const area = el.querySelector('#assistant-question') as HTMLTextAreaElement;
+    expect(area.placeholder).toBe('Which customers have the most orders?');
+
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    area.dispatchEvent(tab);
+    fixture.detectChanges();
+    expect(tab.defaultPrevented).toBe(true);
+    expect(area.value).toBe('Which customers have the most orders?');
+
+    // With text in the box, Tab moves on as everywhere else.
+    const again = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    area.dispatchEvent(again);
+    expect(again.defaultPrevented).toBe(false);
+  });
+
   it('explains how to start Ollama when it is not running', async () => {
     const { el } = await render({
       assistantStatus: async () => ({

@@ -1,168 +1,262 @@
-<header class="bar">
-  <h1 class="brand">dblit</h1>
+<header class="titlebar">
+  <span class="brand" aria-hidden="true">dblit</span>
+  <app-menu-bar [menus]="menus()" label="Menu" i18n-label="@@menu.label" />
   @if (session.database(); as db) {
-    <span class="db" [title]="db.source">{{ db.name }}</span>
-    <span class="kind">
-      {{ db.kind }}
-      @if (db.server; as server) {
-        {{ server.version }}
-      }
+    <span class="source" [title]="db.source">
+      <app-icon [name]="db.server ? 'server' : 'file'" />
+      <span class="db">{{ db.name }}</span>
+      <span class="kind">
+        {{ db.kind }}
+        @if (db.server; as server) {
+          {{ server.version }}
+        }
+      </span>
     </span>
-    <button type="button" (click)="session.close()" i18n="@@app.close">Close</button>
+    <button
+      type="button"
+      class="tool toggle"
+      [attr.aria-pressed]="showAssistant()"
+      (click)="showAssistant.set(!showAssistant())"
+      title="Show or hide the assistant"
+      i18n-title="@@app.toggleAssistant"
+    >
+      <app-icon name="sidebar" />
+      <span class="sr-only" i18n="@@menu.assistant">Assistant</span>
+    </button>
   }
-  @if (store.info(); as info) {
-    <span class="version" i18n="@@app.version">version {{ info.version }}</span>
-  }
-  <select
-    class="language"
-    aria-label="Language"
-    i18n-aria-label="@@app.language"
-    [value]="store.language()"
-    (change)="setLanguage($any($event.target).value)"
-  >
-    <option value="system" i18n="@@app.languageSystem">System language</option>
-    <!-- Each language is named in itself, so it can be found whatever the current one. -->
-    <option value="en">English</option>
-    <option value="it">Italiano</option>
-  </select>
 </header>
 
-@if (store.update(); as update) {
-  <section class="panel panel-update" role="status">
-    <p i18n="@@app.updateAvailable">
-      dblit {{ update.version }} is available (this is {{ update.current_version }}). The update is
-      checked against dblit's signature before it is installed.
-    </p>
-    @if (store.installing(); as percent) {
-      <progress max="100" [value]="percent"></progress>
-    } @else if (store.installing() === 0) {
-      <progress></progress>
-    } @else {
-      <button
-        type="button"
-        class="primary"
-        (click)="store.installUpdate()"
-        i18n="@@app.updateInstall"
-      >
-        Install and restart
-      </button>
-      <button type="button" (click)="store.update.set(null)" i18n="@@app.updateLater">Later</button>
-    }
-    @if (store.updateError(); as error) {
-      <p class="error" role="alert">{{ error }}</p>
-    }
-  </section>
-}
-
-@if (store.loadError(); as error) {
-  <section class="panel panel-error" role="alert">
-    <h2 i18n="@@app.loadError.title">The backend did not respond</h2>
-    <p i18n="@@app.loadError.body">
-      The interface works only inside the desktop app. Start it with <code>just dev</code>.
-    </p>
-    <pre>{{ error }}</pre>
-  </section>
-}
-
-@if (store.warnings().length > 0) {
-  <section class="panel panel-warning" aria-labelledby="warnings-title">
-    <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
-    <ul class="warnings">
-      @for (warning of store.warnings(); track $index) {
-        <li>
-          @if (warning.key) {
-            <code>{{ warning.key }}</code>
-          }
-          @if (warning.value !== null) {
-            = <code>{{ warning.value }}</code>
-          }
-          <span class="reason">{{ warning.reason }} ({{ warning.source }})</span>
-        </li>
+<div class="notices">
+  @if (store.update(); as update) {
+    <section class="panel panel-update" role="status">
+      <p i18n="@@app.updateAvailable">
+        dblit {{ update.version }} is available (this is {{ update.current_version }}). The update
+        is checked against dblit's signature before it is installed.
+      </p>
+      @if (store.installing(); as percent) {
+        <progress max="100" [value]="percent"></progress>
+      } @else if (store.installing() === 0) {
+        <progress></progress>
+      } @else {
+        <button
+          type="button"
+          class="primary"
+          (click)="store.installUpdate()"
+          i18n="@@app.updateInstall"
+        >
+          Install and restart
+        </button>
+        <button type="button" (click)="store.update.set(null)" i18n="@@app.updateLater">
+          Later
+        </button>
       }
-    </ul>
-  </section>
-}
+      @if (store.updateError(); as error) {
+        <p class="error" role="alert">{{ error }}</p>
+      }
+    </section>
+  }
 
-@if (session.database()?.warnings; as warnings) {
-  @for (w of warnings; track w.kind) {
-    @switch (w.kind) {
-      @case ('not_encrypted') {
-        <section class="panel panel-error" role="status" i18n="@@warning.notEncrypted">
-          Not encrypted: queries, results and the password travel in clear text to this server.
-        </section>
-      }
-      @case ('not_verified') {
-        <section class="panel panel-error" role="status" i18n="@@warning.notVerified">
-          Encrypted, but the server's certificate is not verified: another machine could pose as
-          this server.
-        </section>
-      }
-      @case ('can_write') {
-        @if (w.kind === 'can_write') {
-          <section class="panel panel-warning" role="status">
-            <span i18n="@@warning.canWrite"
-              >This user can also write ({{ w.reasons.join(', ') }}). dblit stays read-only, but
-              connecting with a read-only user is safer.</span
-            >
+  @if (store.loadError(); as error) {
+    <section class="panel panel-error" role="alert">
+      <h2 i18n="@@app.loadError.title">The backend did not respond</h2>
+      <p i18n="@@app.loadError.body">
+        The interface works only inside the desktop app. Start it with <code>just dev</code>.
+      </p>
+      <pre>{{ error }}</pre>
+    </section>
+  }
+
+  @if (store.warnings().length > 0) {
+    <section class="panel panel-warning" aria-labelledby="warnings-title">
+      <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
+      <ul class="warnings">
+        @for (warning of store.warnings(); track $index) {
+          <li>
+            @if (warning.key) {
+              <code>{{ warning.key }}</code>
+            }
+            @if (warning.value !== null) {
+              = <code>{{ warning.value }}</code>
+            }
+            <span class="reason">{{ warning.reason }} ({{ warning.source }})</span>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (session.database()?.warnings; as warnings) {
+    @for (w of warnings; track w.kind) {
+      @switch (w.kind) {
+        @case ('not_encrypted') {
+          <section class="panel panel-error" role="status" i18n="@@warning.notEncrypted">
+            Not encrypted: queries, results and the password travel in clear text to this server.
           </section>
+        }
+        @case ('not_verified') {
+          <section class="panel panel-error" role="status" i18n="@@warning.notVerified">
+            Encrypted, but the server's certificate is not verified: another machine could pose as
+            this server.
+          </section>
+        }
+        @case ('can_write') {
+          @if (w.kind === 'can_write') {
+            <section class="panel panel-warning" role="status">
+              <span i18n="@@warning.canWrite"
+                >This user can also write ({{ w.reasons.join(', ') }}). dblit stays read-only, but
+                connecting with a read-only user is safer.</span
+              >
+            </section>
+          }
         }
       }
     }
   }
-}
 
-@if (session.error(); as error) {
-  <section class="panel panel-error" role="alert">
-    <p>{{ error }}</p>
-    @if (session.unknownHost(); as host) {
-      <p i18n="@@app.sshCompare">
-        Compare {{ host.fingerprint }} with the server's own fingerprint before trusting it.
-      </p>
-      <button type="button" (click)="session.trustAndRetry()" i18n="@@app.sshTrust">
-        Trust this key and connect
-      </button>
-    }
-    <button type="button" (click)="session.error.set(null)" i18n="@@app.dismiss">Dismiss</button>
-  </section>
-}
+  @if (session.error(); as error) {
+    <section class="panel panel-error" role="alert">
+      <p>{{ error }}</p>
+      @if (session.unknownHost(); as host) {
+        <p i18n="@@app.sshCompare">
+          Compare {{ host.fingerprint }} with the server's own fingerprint before trusting it.
+        </p>
+        <button type="button" (click)="session.trustAndRetry()" i18n="@@app.sshTrust">
+          Trust this key and connect
+        </button>
+      }
+      <button type="button" (click)="session.error.set(null)" i18n="@@app.dismiss">Dismiss</button>
+    </section>
+  }
+</div>
 
 @if (session.schema()) {
-  <main class="workspace">
-    <div class="work">
-      <app-schema-diagram class="diagram" />
-      <div class="bottom">
-        <app-sql-editor class="editor" />
-        <section class="output">
-          <div class="tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              [attr.aria-selected]="tab() === 'results'"
-              (click)="tab.set('results')"
-              i18n="@@app.tab.results"
-            >
-              Results
-            </button>
-            <button
-              type="button"
-              role="tab"
-              [attr.aria-selected]="tab() === 'history'"
-              (click)="tab.set('history')"
-              i18n="@@app.tab.history"
-            >
-              History
-            </button>
-          </div>
-          @if (tab() === 'results') {
-            <app-results-table role="tabpanel" />
-          } @else {
-            <app-history-list role="tabpanel" />
-          }
-        </section>
+  <main class="workspace" [class.solo]="!showAssistant()">
+    <section class="card diagram" aria-label="Schema" i18n-aria-label="@@app.diagramLabel">
+      <app-schema-diagram />
+    </section>
+    <section class="card editor" aria-label="Query" i18n-aria-label="@@app.editorLabel">
+      <app-sql-editor />
+    </section>
+    <section class="card output" aria-label="Output" i18n-aria-label="@@app.outputLabel">
+      <div class="output-head">
+        <div class="segmented" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            id="tab-results"
+            aria-controls="panel-output"
+            [attr.aria-selected]="tab() === 'results'"
+            (click)="tab.set('results')"
+          >
+            <app-icon name="table" />
+            <span i18n="@@app.tab.results">Results</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-history"
+            aria-controls="panel-output"
+            [attr.aria-selected]="tab() === 'history'"
+            (click)="tab.set('history')"
+          >
+            <app-icon name="history" />
+            <span i18n="@@app.tab.history">History</span>
+          </button>
+        </div>
       </div>
-    </div>
-    <app-assistant-panel class="assistant" />
+      @if (tab() === 'results') {
+        <app-results-table id="panel-output" role="tabpanel" aria-labelledby="tab-results" />
+      } @else {
+        <app-history-list id="panel-output" role="tabpanel" aria-labelledby="tab-history" />
+      }
+    </section>
+    @if (showAssistant()) {
+      <aside class="card assistant" aria-label="Assistant" i18n-aria-label="@@menu.assistant">
+        <app-assistant-panel />
+      </aside>
+    }
   </main>
 } @else {
   <app-start-screen class="start" />
 }
+
+<footer class="statusbar" aria-label="Status" i18n-aria-label="@@app.statusLabel">
+  @if (session.database(); as db) {
+    <span class="read-only" title="dblit never changes the data" i18n-title="@@app.readOnlyTitle">
+      <app-icon name="lock" />
+      <span i18n="@@app.readOnly">Read-only</span>
+    </span>
+    <span class="sep" aria-hidden="true"></span>
+    <span role="status">
+      @if (session.running()) {
+        <span i18n="@@results.running">Running...</span>
+      } @else if (session.runError()) {
+        <span class="bad" i18n="@@app.lastFailed">The last query did not run</span>
+      } @else if (session.result(); as r) {
+        <span i18n="@@app.lastResult"
+          >{r.rows.length, plural, =1 {1 row} other {{{ r.rows.length }} rows}} in
+          {{ r.elapsed_ms }} ms</span
+        >
+      } @else {
+        <span i18n="@@app.ready">Ready</span>
+      }
+    </span>
+    @if (assistant.status(); as status) {
+      <span class="sep" aria-hidden="true"></span>
+      <span>
+        @if (assistant.busy()) {
+          <span i18n="@@app.assistantBusy">Assistant working...</span>
+        } @else if (assistant.ready()) {
+          <span i18n="@@app.assistantReady">Assistant ready</span>
+        } @else {
+          <span i18n="@@app.assistantOff">Assistant not available</span>
+        }
+      </span>
+    }
+  } @else {
+    <span i18n="@@app.noDatabase">No database open</span>
+  }
+</footer>
+
+<dialog #shortcuts class="dialog" aria-labelledby="shortcuts-title">
+  <h2 id="shortcuts-title" i18n="@@menu.shortcuts">Keyboard shortcuts</h2>
+  <dl class="keys">
+    <dt><kbd>Ctrl+Enter</kbd></dt>
+    <dd i18n="@@keys.run">Run the query</dd>
+    <dt><kbd>Esc</kbd></dt>
+    <dd i18n="@@keys.stop">Stop the running query</dd>
+    <dt><kbd>Shift+Alt+F</kbd></dt>
+    <dd i18n="@@keys.format">Format the query</dd>
+    <dt><kbd>Ctrl+Z</kbd></dt>
+    <dd i18n="@@keys.undo">Undo in the editor, also after Clear</dd>
+    <dt><kbd>Ctrl+O</kbd></dt>
+    <dd i18n="@@keys.open">Open a database file</dd>
+    <dt><kbd>Ctrl+K</kbd></dt>
+    <dd i18n="@@keys.find">Find a table in the diagram</dd>
+    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt>
+    <dd i18n="@@keys.zoom">Zoom the diagram, fit it in view</dd>
+    <dt><kbd>Tab</kbd></dt>
+    <dd i18n="@@keys.suggestion">In the empty assistant box, use the suggested question</dd>
+    <dt><kbd>Enter</kbd></dt>
+    <dd i18n="@@keys.ask">Send the question to the assistant</dd>
+    <dt><kbd>F10</kbd></dt>
+    <dd i18n="@@keys.menu">Go to the menu bar</dd>
+  </dl>
+  <form method="dialog" class="dialog-actions">
+    <button type="submit" class="primary" i18n="@@app.close">Close</button>
+  </form>
+</dialog>
+
+<dialog #about class="dialog" aria-labelledby="about-title">
+  <h2 id="about-title">dblit</h2>
+  @if (store.info(); as info) {
+    <p class="muted" i18n="@@app.version">version {{ info.version }}</p>
+  }
+  <p i18n="@@app.aboutBody">
+    A database client that only reads: it shows the schema, helps write queries and never changes a
+    row.
+  </p>
+  <form method="dialog" class="dialog-actions">
+    <button type="submit" class="primary" i18n="@@app.close">Close</button>
+  </form>
+</dialog>

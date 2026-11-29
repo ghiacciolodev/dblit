@@ -13,6 +13,9 @@ import {
 } from '@angular/core';
 
 import { COMMANDS } from '../../core/ipc/commands';
+import { UiCommands } from '../../core/ui-commands';
+import { Icon } from '../../shared/icon';
+import { MenuButton, MenuEntry } from '../../shared/menu';
 import { ColumnRole, Decision, Relation, Schema, Table, errorMessage } from '../../core/ipc/types';
 import { Point, SessionStore } from '../../core/session.store';
 import { svgToPng, toDrawio, toMermaid, toSvg } from './diagram-export';
@@ -40,7 +43,7 @@ const NO_TYPES_ZOOM = 0.8;
 const CULL_MARGIN = 160;
 /** Pointer travel that turns a click on a table into a drag. */
 const DRAG_THRESHOLD = 4;
-const MINIMAP = { width: 180, height: 120 } as const;
+const MINIMAP = { width: 148, height: 96 } as const;
 
 /** Glyphs for column roles, with the words screen readers and tooltips use. */
 const ROLE_MARKS: readonly { role: ColumnRole; glyph: string; label: string }[] = [
@@ -86,7 +89,7 @@ interface EdgeItem {
 
 @Component({
   selector: 'app-schema-diagram',
-  imports: [TableSearch],
+  imports: [TableSearch, Icon, MenuButton],
   templateUrl: './schema-diagram.html',
   styleUrl: './schema-diagram.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -276,6 +279,16 @@ export class SchemaDiagram {
     const scale = Math.min(MINIMAP.width / world.width, MINIMAP.height / world.height);
     const { x, y, k } = this.view();
     const { width, height } = this.size();
+    // With the whole schema in view the map shows nothing new and only covers tables.
+    const seen = { x: -x / k, y: -y / k, width: width / k, height: height / k };
+    if (
+      seen.x <= world.x &&
+      seen.y <= world.y &&
+      seen.x + seen.width >= world.x + world.width &&
+      seen.y + seen.height >= world.y + world.height
+    ) {
+      return null;
+    }
     const project = (r: Rect): Rect => ({
       x: (r.x - world.x) * scale,
       y: (r.y - world.y) * scale,
@@ -286,7 +299,7 @@ export class SchemaDiagram {
       world,
       scale,
       tables: all.map(project),
-      viewport: project({ x: -x / k, y: -y / k, width: width / k, height: height / k }),
+      viewport: project(seen),
     };
   });
 
@@ -306,6 +319,17 @@ export class SchemaDiagram {
   private pendingView: View | null = null;
 
   constructor() {
+    inject(UiCommands).register(
+      {
+        'diagram.find': () => this.searching.set(true),
+        'diagram.fit': () => this.fit(),
+        'diagram.resetLayout': () => this.resetLayout(),
+        'diagram.png': () => this.exportAs('png'),
+        'diagram.mermaid': () => this.exportAs('mermaid'),
+        'diagram.drawio': () => this.exportAs('drawio'),
+      },
+      inject(DestroyRef),
+    );
     effect(() => {
       const schema = this.session.schema();
       if (schema) {
@@ -519,6 +543,25 @@ export class SchemaDiagram {
     // The visible set changed; frame what is left.
     queueMicrotask(() => this.fit());
   }
+
+  protected readonly exportLabel = $localize`:@@diagram.exportMenu:Export`;
+  protected readonly exportEntries: MenuEntry[] = [
+    {
+      kind: 'action',
+      label: $localize`:@@diagram.exportPng:PNG image...`,
+      run: () => this.exportAs('png'),
+    },
+    {
+      kind: 'action',
+      label: $localize`:@@diagram.exportMermaid:Mermaid ER diagram...`,
+      run: () => this.exportAs('mermaid'),
+    },
+    {
+      kind: 'action',
+      label: $localize`:@@diagram.exportDrawio:draw.io diagram...`,
+      run: () => this.exportAs('drawio'),
+    },
+  ];
 
   /** What the last export did, for a moment next to the buttons. */
   protected readonly exportMessage = signal<string | null>(null);

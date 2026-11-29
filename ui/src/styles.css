@@ -1,65 +1,123 @@
-/* Colour tokens. Light is the base; dark applies when the system asks for it, unless the user
-   forced a theme in the configuration (data-theme on <html>). The pairs meet WCAG AA contrast. */
+/* Colour tokens, by the 60-30-10 rule:
+   - 60% surface: the cards where the work happens (diagram, editor, results, assistant);
+   - 30% bg: the window around them, the menu bar and the status bar;
+   - 10% accent: a quiet sage green, only for what acts or is selected.
+   Light is the base; dark applies when the system asks for it, unless the user picked a theme
+   (data-theme on <html>). Text pairs meet WCAG AA contrast, checked by a test in crates/app. */
 :root {
   color-scheme: light;
-  --bg: #f8fafc;
+  --bg: #eef0ee;
   --surface: #ffffff;
-  --surface-2: #e2e8f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --border: #cbd5e1;
-  --accent: #0369a1;
-  --accent-soft: rgb(3 105 161 / 0.14);
-  --selection: rgb(3 105 161 / 0.25);
+  --surface-2: #f4f5f4;
+  --surface-glass: rgb(255 255 255 / 0.85);
+  --canvas: #fafbfa;
+  --canvas-dot: #dde2de;
+  --table-head: #edf2ef;
+  --text: #1b211e;
+  --text-muted: #5a6560;
+  --border: #dadfdb;
+  --border-soft: #eef1ef;
+  --border-strong: #c4ccc7;
+  --hover: rgb(27 33 30 / 0.05);
+  --stripe: rgb(27 33 30 / 0.018);
+  --accent: #2e6f5a;
+  --accent-hover: #275f4d;
+  --accent-soft: rgb(46 111 90 / 0.12);
+  --selection: rgb(46 111 90 / 0.22);
   --accent-text: #ffffff;
-  --syntax-keyword: #6d28d9;
-  --syntax-string: #9a3412;
-  --syntax-number: #115e59;
-  --danger: #b91c1c;
-  --ok: #166534;
-  --warning: #854d0e;
+  --syntax-keyword: #6b3fa0;
+  --syntax-string: #9a3e12;
+  --syntax-number: #1b6560;
+  --danger: #b42318;
+  --danger-soft: #fdf1f0;
+  --danger-border: #f2c4bf;
+  --ok: #2b6a3a;
+  --warning: #8a5300;
+  --warning-soft: #fff7e8;
+  --warning-border: #f0d9a8;
+  --shadow-card: 0 0 0 0.5px rgb(16 24 40 / 0.02), 0 1px 2px rgb(16 24 40 / 0.06);
+  --shadow-pop: 0 12px 32px rgb(16 24 40 / 0.14), 0 2px 6px rgb(16 24 40 / 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --bg: #0f172a;
-    --surface: #1e293b;
-    --surface-2: #334155;
-    --text: #e2e8f0;
-    --text-muted: #a8b5c8;
-    --border: #334155;
-    --accent: #38bdf8;
-    --accent-soft: rgb(56 189 248 / 0.18);
-    --selection: rgb(56 189 248 / 0.3);
-    --accent-text: #0f172a;
-    --syntax-keyword: #c4b5fd;
-    --syntax-string: #fcd34d;
-    --syntax-number: #5eead4;
-    --danger: #fca5a5;
-    --ok: #4ade80;
-    --warning: #facc15;
+    --bg: #171a18;
+    --surface: #212522;
+    --surface-2: #2a2f2c;
+    --surface-glass: rgb(33 37 34 / 0.85);
+    --canvas: #1d201e;
+    --canvas-dot: #2e332f;
+    --table-head: #2b322e;
+    --text: #e6eae7;
+    --text-muted: #a3aca6;
+    --border: #323834;
+    --border-soft: #2a2f2c;
+    --border-strong: #414842;
+    --hover: rgb(255 255 255 / 0.06);
+    --stripe: rgb(255 255 255 / 0.02);
+    --accent: #7dbba3;
+    --accent-hover: #95cbb6;
+    --accent-soft: rgb(125 187 163 / 0.16);
+    --selection: rgb(125 187 163 / 0.28);
+    --accent-text: #121714;
+    --syntax-keyword: #c2b0ee;
+    --syntax-string: #e7b08a;
+    --syntax-number: #86cfc6;
+    --danger: #f0a39b;
+    --danger-soft: rgb(240 163 155 / 0.1);
+    --danger-border: rgb(240 163 155 / 0.35);
+    --ok: #8ccb9a;
+    --warning: #e2c07a;
+    --warning-soft: rgb(226 192 122 / 0.1);
+    --warning-border: rgb(226 192 122 / 0.35);
+    --shadow-card: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
   }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0f172a;
-  --surface: #1e293b;
-  --surface-2: #334155;
-  --text: #e2e8f0;
-  --text-muted: #a8b5c8;
-  --border: #334155;
-  --accent: #38bdf8;
-  --accent-soft: rgb(56 189 248 / 0.18);
-  --selection: rgb(56 189 248 / 0.3);
-  --accent-text: #0f172a;
-  --syntax-keyword: #c4b5fd;
-  --syntax-string: #fcd34d;
-  --syntax-number: #5eead4;
-  --danger: #fca5a5;
-  --ok: #4ade80;
-  --warning: #facc15;
+  --bg: #171a18;
+  --surface: #212522;
+  --surface-2: #2a2f2c;
+  --surface-glass: rgb(33 37 34 / 0.85);
+  --canvas: #1d201e;
+  --canvas-dot: #2e332f;
+  --table-head: #2b322e;
+  --text: #e6eae7;
+  --text-muted: #a3aca6;
+  --border: #323834;
+  --border-soft: #2a2f2c;
+  --border-strong: #414842;
+  --hover: rgb(255 255 255 / 0.06);
+  --stripe: rgb(255 255 255 / 0.02);
+  --accent: #7dbba3;
+  --accent-hover: #95cbb6;
+  --accent-soft: rgb(125 187 163 / 0.16);
+  --selection: rgb(125 187 163 / 0.28);
+  --accent-text: #121714;
+  --syntax-keyword: #c2b0ee;
+  --syntax-string: #e7b08a;
+  --syntax-number: #86cfc6;
+  --danger: #f0a39b;
+  --danger-soft: rgb(240 163 155 / 0.1);
+  --danger-border: rgb(240 163 155 / 0.35);
+  --ok: #8ccb9a;
+  --warning: #e2c07a;
+  --warning-soft: rgb(226 192 122 / 0.1);
+  --warning-border: rgb(226 192 122 / 0.35);
+  --shadow-card: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+}
+
+/* Shapes and type, the same in both themes. */
+:root {
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, Menlo, monospace;
+  --radius-card: 12px;
+  --radius-control: 7px;
 }
 
 html,
@@ -67,49 +125,71 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  font-family: var(--font-ui);
+  /* Desktop apps read at 13px; rem values elsewhere still count from the browser's 16px. */
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
 code,
-pre {
-  font-family: ui-monospace, 'Cascadia Code', Menlo, monospace;
-  font-size: 0.875em;
+pre,
+kbd {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
 }
 
 pre {
   white-space: pre-wrap;
 }
 
+kbd {
+  padding: 0 0.3rem;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85em;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+/* Buttons: neutral by default, one filled accent button per area for its main action, and
+   borderless tools for the secondary ones. */
 button {
-  padding: 0.3rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 0.875rem;
+  font-weight: 500;
+  box-shadow: 0 1px 1px rgb(16 24 40 / 0.04);
   cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: var(--surface-2);
 }
 
-/* One visible focus ring for everything reachable with Tab, whatever the browser's default. */
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-summary:focus-visible,
-a:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+button:active:not(:disabled) {
+  background: var(--hover);
 }
 
 button:disabled {
-  opacity: 0.6;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -117,6 +197,121 @@ button.primary {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-text);
+}
+
+button.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+button.tool,
+button.ghost {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+button.tool:hover:not(:disabled),
+button.ghost:hover:not(:disabled),
+button.ghost[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+button.danger {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* A segmented control: choices side by side, the chosen one raised. */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: calc(var(--radius-control) + 1px);
+  background: var(--surface-2);
+}
+
+.segmented button {
+  min-height: 1.5rem;
+  padding: 0.1rem 0.6rem;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 1px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.segmented button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+
+.segmented button[aria-pressed='true'],
+.segmented button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+}
+
+input:not([type='checkbox'], [type='radio'], [type='range']),
+select,
+textarea {
+  box-sizing: border-box;
+  min-height: 1.85rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+input[type='checkbox'],
+input[type='radio'],
+progress {
+  accent-color: var(--accent);
+}
+
+summary {
+  cursor: pointer;
+}
+
+/* One visible focus ring for everything reachable with Tab, whatever the browser's default. */
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+/* Thin scrollbars, as on the desktop, in the theme's colours. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 /* Visible to screen readers only. */

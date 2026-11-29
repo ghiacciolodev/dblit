@@ -1,7 +1,10 @@
 <header class="head">
+  <app-icon name="sparkle" class="mark" />
   <h2 i18n="@@assistant.title">Assistant</h2>
   @if (assistant.status(); as status) {
-    <span class="model" [title]="status.url">{{ status.model }}</span>
+    <span class="model" [title]="status.model + ' (' + status.url + ')'">{{
+      shortModel(status.model)
+    }}</span>
   }
 </header>
 
@@ -99,7 +102,22 @@
       </p>
     }
 
-    <ol class="steps" aria-live="polite">
+    @if (
+      assistant.steps().length === 0 &&
+      !assistant.answer() &&
+      !assistant.busy() &&
+      !assistant.error()
+    ) {
+      <div class="empty">
+        <app-icon name="sparkle" />
+        <p class="empty-title" i18n="@@assistant.emptyTitle">Ask about the data in plain words</p>
+        <p class="muted" i18n="@@assistant.emptyBody">
+          The assistant writes the SQL and checks that it only reads; the tables it uses light up in
+          the diagram.
+        </p>
+      </div>
+    }
+    <ol class="steps" aria-live="polite" [class.idle]="assistant.steps().length === 0">
       @for (step of assistant.steps(); track $index) {
         <li [class]="step.kind">
           @switch (step.kind) {
@@ -292,8 +310,7 @@
         (input)="draft.set($any($event.target).value)"
         (keydown)="onKeydown($event)"
         [disabled]="!session.database()"
-        placeholder="Which customers spent the most last year?"
-        i18n-placeholder="@@assistant.placeholder"
+        [placeholder]="suggestion()"
       ></textarea>
       @if (assistant.busy()) {
         <button type="button" (click)="assistant.cancel()" i18n="@@assistant.stop">Stop</button>
@@ -302,6 +319,9 @@
           Ask
         </button>
       }
+      <p class="disclaimer" i18n="@@assistant.disclaimer">
+        The assistant can make mistakes: check the query before trusting the results.
+      </p>
     </form>
   }
 } @else {

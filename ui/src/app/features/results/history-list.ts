@@ -43,7 +43,6 @@ import { SessionStore } from '../../core/session.store';
       margin: 0;
       padding: 0.5rem 0.75rem;
       color: var(--text-muted);
-      font-size: 0.8125rem;
     }
     .entries {
       margin: 0;
@@ -52,21 +51,27 @@ import { SessionStore } from '../../core/session.store';
     }
     .entry {
       display: grid;
+      justify-items: start;
       width: 100%;
-      gap: 0.125rem;
-      padding: 0.375rem 0.75rem;
+      gap: 0.15rem;
+      padding: 0.45rem 0.75rem;
       border: 0;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-soft);
       border-radius: 0;
       background: none;
+      box-shadow: none;
+      font-weight: 400;
       text-align: left;
     }
-    .entry:hover {
-      background: var(--surface-2);
+    .entry:hover:not(:disabled) {
+      background: var(--hover);
     }
     .meta {
       color: var(--text-muted);
-      font-size: 0.75rem;
+      font-size: 0.92em;
+    }
+    code {
+      max-width: 100%;
     }
     .failed {
       color: var(--danger);

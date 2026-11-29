@@ -1,10 +1,20 @@
 import { ScrollingModule } from '@angular/cdk/scrolling';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 
 import { COMMANDS } from '../../core/ipc/commands';
 import { CellKind, errorMessage } from '../../core/ipc/types';
 import { cellText } from './cell';
 import { SessionStore } from '../../core/session.store';
+import { UiCommands } from '../../core/ui-commands';
+import { Icon } from '../../shared/icon';
+import { MenuButton, MenuEntry } from '../../shared/menu';
 import { ResultsChart, chartData } from './chart';
 import { toCsv, toTsv } from './export';
 
@@ -21,13 +31,34 @@ const NUMERIC: ReadonlySet<CellKind> = new Set<CellKind>(['integer', 'real', 'de
 
 @Component({
   selector: 'app-results-table',
-  imports: [ScrollingModule, ResultsChart],
+  imports: [ScrollingModule, ResultsChart, Icon, MenuButton],
   templateUrl: './results-table.html',
   styleUrl: './results-table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ResultsTable {
   protected readonly session = inject(SessionStore);
+
+  protected readonly exportLabel = $localize`:@@results.exportMenu:Export`;
+  protected readonly exportEntries: MenuEntry[] = [
+    {
+      kind: 'action',
+      label: $localize`:@@results.copy:Copy as table`,
+      run: () => this.copy(),
+    },
+    {
+      kind: 'action',
+      label: $localize`:@@results.export:Save as CSV...`,
+      run: () => this.exportCsv(),
+    },
+  ];
+
+  constructor() {
+    inject(UiCommands).register(
+      { 'results.copy': () => this.copy(), 'results.csv': () => this.exportCsv() },
+      inject(DestroyRef),
+    );
+  }
   protected readonly rowHeight = ROW_HEIGHT;
   protected readonly text = cellText;
 

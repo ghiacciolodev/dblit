@@ -11,9 +11,18 @@
     />
   </div>
 } @else {
+  <header class="welcome">
+    <h1 i18n="@@start.title">Open a database</h1>
+    <p class="muted" i18n="@@start.subtitle">
+      Explore its schema, write queries with help, and never change a row: dblit only reads.
+    </p>
+  </header>
   <div class="columns">
     <section class="card" aria-labelledby="files-title">
-      <h2 id="files-title" i18n="@@start.files">Files</h2>
+      <h2 id="files-title">
+        <app-icon name="file" />
+        <span i18n="@@start.files">Files</span>
+      </h2>
       <p class="muted" i18n="@@start.filesBody">
         SQLite and DuckDB files open read-only: dblit never changes them.
       </p>
@@ -28,6 +37,7 @@
       </button>
       <button
         type="button"
+        class="secondary"
         (click)="pickImport()"
         [disabled]="session.opening()"
         title="CSV, TSV, Parquet or Excel, copied into a new database"
@@ -58,7 +68,10 @@
     </section>
 
     <section class="card" aria-labelledby="servers-title">
-      <h2 id="servers-title" i18n="@@start.servers">Servers</h2>
+      <h2 id="servers-title">
+        <app-icon name="server" />
+        <span i18n="@@start.servers">Servers</span>
+      </h2>
       <p class="muted" i18n="@@start.serversBody">
         PostgreSQL and MySQL, in a read-only session. Passwords stay in the system keychain.
       </p>
@@ -80,9 +93,12 @@
               </button>
               <span class="muted">{{ c.engine }} · {{ c.host }}</span>
               <span class="actions">
-                <button type="button" (click)="form.set(c)" i18n="@@start.edit">Edit</button>
+                <button type="button" class="tool" (click)="form.set(c)" i18n="@@start.edit">
+                  Edit
+                </button>
                 <button
                   type="button"
+                  class="tool"
                   [class.danger]="confirmDelete() === c.id"
                   (click)="remove(c)"
                   (blur)="confirmDelete.set(null)"

@@ -231,6 +231,17 @@ export class SessionStore implements OnDestroy {
     await this.commands.cancelQuery();
   }
 
+  /** Empties the results panel; the query and the history stay. */
+  clearResults(): void {
+    this.result.set(null);
+    this.runError.set(null);
+  }
+
+  /** Empties the editor through an edit, so Ctrl+Z brings the query back. */
+  clearQuery(): void {
+    this.replaceQuery('');
+  }
+
   /** Shows the result of a query run elsewhere, such as by the assistant. */
   showResult(result: QueryResult): void {
     this.result.set(result);

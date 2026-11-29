@@ -56,8 +56,15 @@ async fn start() -> (Driver, Client) {
     // English to start with, whatever the language of the machine: the test reads labels.
     let config = home.path().join("config");
     std::fs::create_dir_all(&config).expect("config folder");
-    std::fs::write(config.join("config.toml"), "[general]\nlanguage = \"en\"\n")
-        .expect("write the configuration");
+    // E2E_THEME picks light or dark for screenshots; the smoke test keeps the system's.
+    let theme = std::env::var("E2E_THEME")
+        .map(|t| format!("theme = \"{t}\"\n"))
+        .unwrap_or_default();
+    std::fs::write(
+        config.join("config.toml"),
+        format!("[general]\nlanguage = \"en\"\n{theme}"),
+    )
+    .expect("write the configuration");
 
     let mut command = tokio::process::Command::new("tauri-driver");
     command
@@ -148,7 +155,8 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
         .execute(
             "const applied = Array.from(document.styleSheets)
                  .filter(s => s.ownerNode?.tagName === 'STYLE').length;
-             return document.querySelectorAll('style').length - applied;",
+             const waiting = document.querySelectorAll('link[rel=stylesheet][media=print]').length;
+             return document.querySelectorAll('style').length - applied + waiting;",
             vec![],
         )
         .await
@@ -156,7 +164,7 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
     assert_eq!(
         refused,
         serde_json::json!(0),
-        "component styles were refused"
+        "styles were refused or never applied"
     );
 
     // A query typed in the editor runs, read-only, and its rows show.
@@ -191,14 +199,27 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
     assert!(refused.contains("Not run"), "{refused}");
 
     // Italian: the page reloads in the other build, and the database is still open.
-    let language = client
+    // Italian, from the View menu of the menu bar.
+    client
         .wait()
         .at_most(WAIT)
-        .for_element(Locator::Css("select.language"))
+        .for_element(Locator::XPath(
+            "//*[@role='menubar']//button[normalize-space(.)='View']",
+        ))
         .await
-        .expect("no language selector");
-    language
-        .select_by_value("it")
+        .expect("no View menu")
+        .click()
+        .await
+        .expect("open the View menu");
+    client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::XPath(
+            "//button[@role='menuitemradio'][.//span[normalize-space(.)='Italiano']]",
+        ))
+        .await
+        .expect("no Italian in the menu")
+        .click()
         .await
         .expect("choose Italian");
     let run = button(&client, "Esegui").await;

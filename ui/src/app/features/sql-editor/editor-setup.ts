@@ -173,25 +173,35 @@ export const editorTheme = EditorView.theme({
     backgroundColor: 'var(--surface)',
     color: 'var(--text)',
   },
-  '.cm-scroller': { fontFamily: "ui-monospace, 'Cascadia Code', Menlo, monospace" },
-  '.cm-content': { caretColor: 'var(--text)' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.6' },
+  '.cm-content': { caretColor: 'var(--accent)', padding: '0.5rem 0' },
   '.cm-gutters': {
     backgroundColor: 'var(--surface)',
     color: 'var(--text-muted)',
-    borderRight: '1px solid var(--border)',
+    border: 'none',
   },
-  '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'transparent' },
+  '.cm-activeLine': { backgroundColor: 'var(--hover)' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
+  '&.cm-focused': { outline: 'none' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'var(--selection)',
   },
+  '.cm-placeholder': { color: 'var(--text-muted)' },
   '.cm-table-mark': {
     backgroundColor: 'var(--accent-soft)',
-    borderRadius: '2px',
+    borderRadius: '3px',
   },
   '.cm-tooltip': {
     backgroundColor: 'var(--surface)',
     color: 'var(--text)',
     border: '1px solid var(--border)',
+    borderRadius: '8px',
+    boxShadow: 'var(--shadow-pop)',
+    overflow: 'hidden',
+  },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    backgroundColor: 'var(--accent)',
+    color: 'var(--accent-text)',
   },
 });
 

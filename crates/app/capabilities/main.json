@@ -7,6 +7,7 @@
     "allow-app-info",
     "allow-get-config",
     "allow-set-language",
+    "allow-set-theme",
     "allow-check-update",
     "allow-install-update",
     "allow-current-database",

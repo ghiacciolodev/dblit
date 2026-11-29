@@ -4,32 +4,60 @@
   height: 100vh;
 }
 
-.bar {
+/* Title bar: the brand, the menus and what is open, in the window's own tone. */
+.titlebar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.5rem 1rem;
+  min-height: 2.4rem;
+  padding: 0 0.6rem 0 0.9rem;
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .brand {
-  margin: 0;
-  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  margin-left: auto;
+  padding: 0.15rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
 }
 
 .db {
+  overflow: hidden;
+  color: var(--text);
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.kind,
-.version,
-.muted {
-  color: var(--text-muted);
-  font-size: 0.8125rem;
+.kind {
+  white-space: nowrap;
 }
 
-.version {
-  margin-left: auto;
+.toggle[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+/* Notices sit between the title bar and the work, and never cover it. */
+.notices {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0 0.5rem;
+}
+
+.notices > :first-child {
+  margin-top: 0.5rem;
 }
 
 .panel {
@@ -37,16 +65,17 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
-  margin: 0.5rem 1rem 0;
-  padding: 0.5rem 1rem;
+  padding: 0.6rem 0.9rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: 10px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .panel h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1em;
+  font-weight: 600;
 }
 
 .panel p,
@@ -55,11 +84,18 @@
 }
 
 .panel-error {
-  border-color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .panel-warning {
-  border-color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.panel-update {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .warnings {
@@ -67,60 +103,74 @@
   padding-left: 1.25rem;
 }
 
-.reason {
+.reason,
+.muted {
   color: var(--text-muted);
-  font-size: 0.875rem;
 }
 
+/* The work: four cards on the window's tone, the assistant on the right when shown. */
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(19rem, 23rem);
+  grid-template-rows: minmax(12rem, 1fr) minmax(15rem, 42%);
+  grid-template-areas:
+    'diagram diagram assistant'
+    'editor output assistant';
+  gap: 0.5rem;
   min-height: 0;
+  padding: 0.5rem;
 }
 
-.work {
-  display: grid;
-  grid-template-rows: minmax(12rem, 1fr) minmax(14rem, 42%);
-  min-height: 0;
+.workspace.solo {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    'diagram diagram'
+    'editor output';
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-}
-
-.assistant {
-  border-left: 1px solid var(--border);
-}
-
-.bottom {
-  display: grid;
-  grid-template-columns: minmax(18rem, 1fr) minmax(18rem, 1fr);
   min-height: 0;
-  border-top: 1px solid var(--border);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.diagram {
+  grid-area: diagram;
 }
 
 .editor {
-  border-right: 1px solid var(--border);
+  grid-area: editor;
 }
 
 .output {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
+  grid-area: output;
 }
 
-.output > :last-child {
-  flex: 1;
+.output > .output-head {
+  flex: none;
 }
 
-.tabs {
+.assistant {
+  grid-area: assistant;
+}
+
+.output-head {
   display: flex;
-  gap: 0.25rem;
-  padding: 0.375rem 0.5rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
   border-bottom: 1px solid var(--border);
-}
-
-.tabs [aria-selected='true'] {
-  border-color: var(--accent);
 }
 
 .start {
@@ -128,6 +178,80 @@
   min-height: 0;
 }
 
-.panel-update {
-  border-color: var(--accent, var(--border));
+/* Status bar: what is open, what the last query did, whether the assistant can help. */
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 1.6rem;
+  padding: 0 0.9rem;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.92em;
+}
+
+.read-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--ok);
+}
+
+.sep {
+  width: 1px;
+  height: 0.9rem;
+  background: var(--border-strong);
+}
+
+.bad {
+  color: var(--danger);
+}
+
+/* Dialogs: a sheet in the middle, the window dimmed behind it. */
+.dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 1.25rem 1.4rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.25);
+  backdrop-filter: blur(2px);
+}
+
+.dialog h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.15em;
+  font-weight: 650;
+}
+
+.dialog p {
+  margin: 0 0 0.6rem;
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.45rem 1rem;
+  margin: 0;
+}
+
+.keys dt {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.keys dd {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
 }

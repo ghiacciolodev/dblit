@@ -119,6 +119,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::app_info,
         commands::get_config,
         commands::set_language,
+        commands::set_theme,
         update::check_update,
         update::install_update,
         commands::current_database,
@@ -383,6 +384,18 @@ mod tests {
         assert_eq!(
             security["dangerousDisableAssetCspModification"],
             serde_json::json!(["style-src"])
+        );
+        // Angular inlines the critical CSS and loads the rest with an onload attribute, an
+        // inline script the policy refuses: the full stylesheet would never apply.
+        let angular: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("../../ui/angular.json"))
+                .expect("read angular.json"),
+        )
+        .expect("parse angular.json");
+        assert_eq!(
+            angular["projects"]["ui"]["architect"]["build"]["configurations"]["production"]["optimization"]
+                ["styles"]["inlineCritical"],
+            false
         );
         let all = csp.to_string();
         for loose in ["unsafe-eval", "http:", "https:", "*", "blob:"] {

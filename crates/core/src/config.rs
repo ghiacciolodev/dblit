@@ -861,6 +861,36 @@ impl Language {
 ///
 /// Fails when the file is not valid TOML or cannot be written.
 pub fn save_language(config_file: &Path, language: Language) -> Result<(), SaveError> {
+    save_general(
+        config_file,
+        "language",
+        match language {
+            Language::System => "system",
+            Language::It => "it",
+            Language::En => "en",
+        },
+    )
+}
+
+/// Writes `general.theme` into `config_file`, keeping the rest of the file as it is.
+///
+/// # Errors
+///
+/// Fails when the file is not valid TOML or cannot be written.
+pub fn save_theme(config_file: &Path, theme: Theme) -> Result<(), SaveError> {
+    save_general(
+        config_file,
+        "theme",
+        match theme {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        },
+    )
+}
+
+/// One key of `[general]`, set with `toml_edit` so comments and the other keys stay as written.
+fn save_general(config_file: &Path, key: &str, value: &str) -> Result<(), SaveError> {
     let path = config_file.display().to_string();
     let text = match std::fs::read_to_string(config_file) {
         Ok(text) => text,
@@ -886,11 +916,7 @@ pub fn save_language(config_file: &Path, language: Language) -> Result<(), SaveE
         .or_insert_with(toml_edit::table)
         .as_table_mut()
         .ok_or_else(|| unreadable("general is not a table".into()))?;
-    general["language"] = toml_edit::value(match language {
-        Language::System => "system",
-        Language::It => "it",
-        Language::En => "en",
-    });
+    general[key] = toml_edit::value(value);
     let write_error = |e: std::io::Error| SaveError::Write {
         path: path.clone(),
         reason: e.to_string(),
@@ -1049,9 +1075,11 @@ mod tests {
             )?;
             let path = jail.directory().join("config.toml");
             save_language(&path, Language::It).expect("saved");
+            save_theme(&path, Theme::Dark).expect("saved");
             let loaded = load(&path);
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
             assert_eq!(loaded.config.general.language, Language::It);
+            assert_eq!(loaded.config.general.theme, Theme::Dark);
             assert_eq!(loaded.config.limits.max_rows.get(), 50);
             assert!(
                 std::fs::read_to_string(&path)

@@ -16,6 +16,7 @@ import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 
 import { SessionStore } from '../../core/session.store';
+import { Icon } from '../../shared/icon';
 import {
   editorHighlight,
   editorTheme,
@@ -28,6 +29,7 @@ import {
 
 @Component({
   selector: 'app-sql-editor',
+  imports: [Icon],
   templateUrl: './sql-editor.html',
   styleUrl: './sql-editor.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

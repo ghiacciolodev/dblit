@@ -30,6 +30,20 @@ async function step(fixture: { detectChanges(): void }) {
   fixture.detectChanges();
 }
 
+/** Opens a menu of the menu bar by its label and returns its items. */
+function openMenu(el: HTMLElement, fixture: { detectChanges(): void }, label: string) {
+  const top = [
+    ...el.querySelectorAll<HTMLButtonElement>('[role="menubar"] [role="menuitem"]'),
+  ].find((b) => b.textContent?.trim() === label)!;
+  top.click();
+  fixture.detectChanges();
+  return [...el.querySelectorAll<HTMLButtonElement>('[role="menu"] button')];
+}
+
+function item(items: HTMLButtonElement[], label: string): HTMLButtonElement {
+  return items.find((b) => b.querySelector('.label')?.textContent?.trim() === label)!;
+}
+
 function openedWith(warnings: ConnectionWarning[]) {
   return fakeCommands({
     currentDatabase: async () => ({ ...opened, kind: 'postgres', server: serverInfo, warnings }),
@@ -42,7 +56,7 @@ describe('App', () => {
   it('shows the version, files and saved connections', async () => {
     const { el } = await render(fakeCommands());
 
-    expect(el.querySelector('.version')?.textContent).toContain('1.2.3');
+    expect(el.querySelector('#about-title ~ p')?.textContent).toContain('1.2.3');
     expect(el.textContent).toContain('Open file...');
     expect(el.textContent).toContain('Shop on Postgres');
   });
@@ -64,10 +78,17 @@ describe('App', () => {
     );
     const before = loads;
 
-    const select = el.querySelector('select.language') as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['system', 'en', 'it']);
-    select.value = 'en';
-    select.dispatchEvent(new Event('change'));
+    const items = openMenu(el, fixture, 'View');
+    const radios = items.filter((b) => b.getAttribute('role') === 'menuitemradio');
+    expect(radios.map((b) => b.querySelector('.label')?.textContent?.trim())).toEqual([
+      'Same as the system',
+      'Light',
+      'Dark',
+      'System language',
+      'English',
+      'Italiano',
+    ]);
+    item(items, 'English').click();
     await step(fixture);
 
     expect(chosen).toEqual(['en']);
@@ -78,6 +99,60 @@ describe('App', () => {
     await render(fakeCommands());
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('switches the theme from the View menu at once and saves it', async () => {
+    const saved: string[] = [];
+    const { el, fixture } = await render(
+      fakeCommands({
+        setTheme: async (theme) => {
+          saved.push(theme);
+          return null;
+        },
+      }),
+    );
+
+    const items = openMenu(el, fixture, 'View');
+    expect(item(items, 'Dark').getAttribute('aria-checked')).toBe('true');
+    item(items, 'Light').click();
+    await step(fixture);
+
+    expect(saved).toEqual(['light']);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('shows in the menus what cannot be done now as disabled, with its shortcut', async () => {
+    const { el, fixture } = await render(fakeCommands());
+
+    const query = openMenu(el, fixture, 'Query');
+    expect(item(query, 'Run').disabled).toBe(true);
+    expect(item(query, 'Run').textContent).toContain('Ctrl+Enter');
+    const file = openMenu(el, fixture, 'File');
+    expect(item(file, 'Save as CSV...').disabled).toBe(true);
+    expect(item(file, 'Close database').disabled).toBe(true);
+    expect(item(file, 'Open file...').disabled).toBe(false);
+  });
+
+  it('moves through the menu bar with the arrow keys and closes with Escape', async () => {
+    const { el, fixture } = await render(fakeCommands());
+    const tops = [...el.querySelectorAll<HTMLButtonElement>('[role="menubar"] [role="menuitem"]')];
+    expect(tops.map((b) => b.textContent?.trim())).toEqual(['File', 'Query', 'View', 'Help']);
+    // Only one top item is in the Tab order.
+    expect(tops.filter((b) => b.tabIndex === 0)).toHaveLength(1);
+
+    tops[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(tops[1]);
+
+    tops[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    fixture.detectChanges();
+    await settle();
+    const menu = el.querySelector('[role="menu"]')!;
+    expect(tops[1].getAttribute('aria-expanded')).toBe('true');
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(tops[1]);
   });
 
   it('lists ignored configuration values', async () => {

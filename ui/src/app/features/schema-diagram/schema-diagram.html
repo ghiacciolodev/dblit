@@ -102,9 +102,14 @@
     </g>
   </svg>
 
-  <div class="controls">
+  <div class="controls" role="toolbar" aria-label="Diagram" i18n-aria-label="@@diagram.toolbar">
     @if (selectedTable(); as table) {
-      <span class="focus" role="group" i18n-aria-label="@@diagram.focusLabel" aria-label="Focus">
+      <span
+        class="segmented focus"
+        role="group"
+        i18n-aria-label="@@diagram.focusLabel"
+        aria-label="Focus"
+      >
         <span class="label" i18n="@@diagram.focus">Focus</span>
         <button
           type="button"
@@ -130,46 +135,47 @@
         </button>
       </span>
     }
-    <button type="button" (click)="searching.set(true)" title="Ctrl+K" i18n="@@diagram.find">
-      Find
-    </button>
-    <button type="button" (click)="fit()" i18n="@@diagram.fit">Fit</button>
-    <span
-      class="export"
-      role="group"
-      aria-label="Export the diagram"
-      i18n-aria-label="@@diagram.export"
+    <button
+      type="button"
+      class="tool"
+      (click)="searching.set(true)"
+      title="Find a table (Ctrl+K)"
+      i18n-title="@@diagram.findTitle"
     >
-      <button
-        type="button"
-        (click)="exportAs('png')"
-        title="Export as PNG image"
-        i18n-title="@@diagram.exportPng"
-      >
-        PNG
-      </button>
-      <button
-        type="button"
-        (click)="exportAs('mermaid')"
-        title="Export as Mermaid ER diagram"
-        i18n-title="@@diagram.exportMermaid"
-      >
-        Mermaid
-      </button>
-      <button
-        type="button"
-        (click)="exportAs('drawio')"
-        title="Export as draw.io diagram"
-        i18n-title="@@diagram.exportDrawio"
-      >
-        draw.io
-      </button>
-    </span>
-    @if (exportMessage(); as message) {
-      <span class="muted" role="status">{{ message }}</span>
-    }
+      <app-icon name="search" />
+      <span i18n="@@diagram.find">Find</span>
+    </button>
+    <button
+      type="button"
+      class="tool"
+      (click)="fit()"
+      title="Fit the whole schema in view (0)"
+      i18n-title="@@diagram.fitTitle"
+    >
+      <app-icon name="fit" />
+      <span i18n="@@diagram.fit">Fit</span>
+    </button>
     @if (session.positions().size > 0) {
-      <button type="button" (click)="resetLayout()" i18n="@@diagram.reset">Reset layout</button>
+      <button
+        type="button"
+        class="tool"
+        (click)="resetLayout()"
+        title="Put every table back where the automatic layout places it"
+        i18n-title="@@diagram.resetTitle"
+      >
+        <app-icon name="layout" />
+        <span i18n="@@diagram.reset">Reset layout</span>
+      </button>
+    }
+    <app-menu-button
+      icon="export"
+      align="end"
+      [ghost]="true"
+      [label]="exportLabel"
+      [entries]="exportEntries"
+    />
+    @if (exportMessage(); as message) {
+      <span class="toast" role="status">{{ message }}</span>
     }
   </div>
 

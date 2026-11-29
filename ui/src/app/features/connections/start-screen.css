@@ -1,14 +1,27 @@
 :host {
   display: block;
-  padding: 2rem 1rem;
+  padding: 3rem 1.5rem 2rem;
   overflow: auto;
+}
+
+.welcome {
+  max-width: 54rem;
+  margin: 0 auto 1.75rem;
+  text-align: center;
+}
+
+.welcome h1 {
+  margin: 0 0 0.35rem;
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 26rem));
   justify-content: center;
-  gap: 1.5rem;
+  gap: 1rem;
 }
 
 .center {
@@ -20,11 +33,12 @@
   display: grid;
   align-content: start;
   justify-items: start;
-  gap: 0.5rem;
-  padding: 1rem 1.25rem;
+  gap: 0.6rem;
+  padding: 1.25rem 1.35rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 h2,
@@ -34,18 +48,28 @@ p {
 }
 
 h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   font-size: 1.05rem;
+  font-weight: 600;
+}
+
+h2 app-icon {
+  color: var(--accent);
 }
 
 h3 {
   margin-top: 0.5rem;
-  font-size: 0.875rem;
   color: var(--text-muted);
+  font-size: 0.85em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .muted {
   color: var(--text-muted);
-  font-size: 0.875rem;
 }
 
 .danger {
@@ -68,8 +92,14 @@ button.danger {
 .list li {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 0.25rem 0.5rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: 0.45rem;
+}
+
+.list li:hover {
+  background: var(--hover);
 }
 
 .actions {
@@ -82,7 +112,13 @@ button.danger {
   padding: 0;
   border: 0;
   background: none;
+  box-shadow: none;
   color: var(--accent);
+  font-weight: 500;
+}
+
+.link:hover:not(:disabled) {
+  background: none;
   text-decoration: underline;
 }
 

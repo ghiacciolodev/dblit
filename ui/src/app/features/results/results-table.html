@@ -20,60 +20,78 @@
       }
     }
     {{ error.message }}
-    @if (error.code === 'cost_above_threshold') {
-      <button type="button" (click)="session.run(true)" i18n="@@results.runAnyway">
-        Run anyway
+    <span class="note-actions">
+      @if (error.code === 'cost_above_threshold') {
+        <button type="button" (click)="session.run(true)" i18n="@@results.runAnyway">
+          Run anyway
+        </button>
+      }
+      <button type="button" class="tool" (click)="session.clearResults()" i18n="@@results.dismiss">
+        Dismiss
       </button>
-    }
+    </span>
   </div>
 } @else if (result(); as r) {
-  <p class="summary" aria-live="polite">
-    <span i18n="@@results.rows">{r.rows.length, plural,
-      =1 {1 row}
-      other {{{ r.rows.length }} rows}
-    }</span>
-    @if (r.truncated) {
-      <span class="warn" i18n="@@results.truncated"
-        >(more rows exist; only the first ones are shown)</span
-      >
-    }
-    <span class="muted">{{ r.elapsed_ms }} ms</span>
-    @if (chart()) {
-      <span class="view" role="group" aria-label="View" i18n-aria-label="@@results.view">
-        <button
-          type="button"
-          [attr.aria-pressed]="view() === 'table'"
-          (click)="view.set('table')"
-          i18n="@@results.table"
+  <div class="summary" role="toolbar" aria-label="Results" i18n-aria-label="@@results.toolbar">
+    <span class="count" aria-live="polite">
+      <strong i18n="@@results.rows">{r.rows.length, plural,
+        =1 {1 row}
+        other {{{ r.rows.length }} rows}
+      }</strong>
+      <span class="muted">{{ r.elapsed_ms }} ms</span>
+      @if (r.truncated) {
+        <span class="warn" i18n="@@results.truncated"
+          >(more rows exist; only the first ones are shown)</span
         >
-          Table
-        </button>
-        <button
-          type="button"
-          [attr.aria-pressed]="view() === 'chart'"
-          (click)="view.set('chart')"
-          i18n="@@results.chart"
-        >
-          Chart
-        </button>
-      </span>
-    }
-    <span class="export">
+      }
+    </span>
+    <span class="actions">
       @if (exported(); as message) {
         <span class="muted" role="status">{{ message }}</span>
       }
+      @if (chart()) {
+        <span class="segmented" role="group" aria-label="View" i18n-aria-label="@@results.view">
+          <button
+            type="button"
+            [attr.aria-pressed]="view() === 'table'"
+            (click)="view.set('table')"
+            title="Table"
+            i18n-title="@@results.table"
+          >
+            <app-icon name="table" />
+            <span class="sr-only" i18n="@@results.table">Table</span>
+          </button>
+          <button
+            type="button"
+            [attr.aria-pressed]="view() === 'chart'"
+            (click)="view.set('chart')"
+            title="Chart"
+            i18n-title="@@results.chart"
+          >
+            <app-icon name="chart" />
+            <span class="sr-only" i18n="@@results.chart">Chart</span>
+          </button>
+        </span>
+      }
       <button
         type="button"
-        (click)="copy()"
-        title="Copy the rows as tab-separated text, to paste into a spreadsheet"
-        i18n-title="@@results.copyTitle"
-        i18n="@@results.copy"
+        class="tool"
+        (click)="session.clearResults()"
+        title="Empty the results; the query and the history stay"
+        i18n-title="@@results.clearTitle"
       >
-        Copy
+        <app-icon name="clear" />
+        <span i18n="@@results.clear">Clear</span>
       </button>
-      <button type="button" (click)="exportCsv()" i18n="@@results.export">Export CSV</button>
+      <app-menu-button
+        icon="export"
+        align="end"
+        [ghost]="true"
+        [label]="exportLabel"
+        [entries]="exportEntries"
+      />
     </span>
-  </p>
+  </div>
 
   @if (view() === 'chart' && chart(); as data) {
     <app-results-chart [data]="data" />
@@ -123,5 +141,5 @@
     </div>
   }
 } @else {
-  <p class="note muted" i18n="@@results.empty">Run a query to see its rows here (Ctrl+Enter).</p>
+  <p class="note muted" i18n="@@results.empty">Run a query to see its rows here.</p>
 }

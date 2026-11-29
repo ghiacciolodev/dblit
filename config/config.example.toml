@@ -1,6 +1,6 @@
 # dblit configuration. Every value below is the built-in default: delete what you do not change.
 #
-# Location: %APPDATA%\dblit\config.toml (Windows), ~/Library/Application Support/dblit/config.toml
+# Location: %APPDATA%\dev.dblit.app\config.toml (Windows), ~/Library/Application Support/dblit/config.toml
 # (macOS), $XDG_CONFIG_HOME/dblit/config.toml (Linux).
 # Any key can be overridden with an environment variable: DBLIT_ plus the key path in upper case
 # with "__" between levels, for example DBLIT_LIMITS__MAX_ROWS=500.

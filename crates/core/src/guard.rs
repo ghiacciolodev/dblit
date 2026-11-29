@@ -103,8 +103,10 @@ pub fn guard(sql: &str, ctx: &GuardContext) -> Result<GuardedQuery, GuardError> 
     if ctx.dialect == Dialect::Mysql && has_executable_comment(sql, parser_dialect.as_ref()) {
         return Err(GuardError::ExecutableComment);
     }
+    // The query that runs is printed from the parsed tree, so only the parse sees this.
+    let sql = crate::dialect::plain_spaces(sql, ctx.dialect);
     let mut statements =
-        Parser::parse_sql(parser_dialect.as_ref(), sql).map_err(|e| GuardError::Syntax {
+        Parser::parse_sql(parser_dialect.as_ref(), &sql).map_err(|e| GuardError::Syntax {
             message: e.to_string(),
         })?;
     let mut statement = match statements.len() {

@@ -139,6 +139,9 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
     let paths = AppPaths::resolve()?;
+    paths
+        .move_legacy_files()
+        .context("cannot move the files of an earlier version")?;
     match &cli.command {
         Command::Config => {
             let loaded = config::load(&paths.config_file);

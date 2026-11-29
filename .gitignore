@@ -1,4 +1,7 @@
 /target
+# The end-to-end and fuzz crates are workspaces of their own, each with its own build folder.
+/e2e/target/
+/fuzz/target/
 
 /ui/node_modules
 /ui/dist

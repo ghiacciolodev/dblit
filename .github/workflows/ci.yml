@@ -16,15 +16,46 @@ env:
   CARGO_TERM_COLOR: always
   # Incremental data only helps repeated local builds; in CI it costs gigabytes of disk.
   CARGO_INCREMENTAL: 0
+  # Full debug info makes the DuckDB build and every test binary much larger, so linking and
+  # saving the cache take longer. Line tables still give file and line in a panic.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # The frontend checks give the same answer on every system: once, on the cheapest runner.
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - run: pnpm --dir ui install --frozen-lockfile
+      - run: just ci-ui
+
+  # Releases are Windows only for now, and a macOS minute costs ten Linux ones: macOS comes
+  # back into the matrix with its installer.
   check:
     name: check (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    # A hung test would otherwise burn the default six hours of minutes.
+    timeout-minutes: 60
     steps:
       # Actions are pinned by commit: a moved tag cannot change what runs here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +80,11 @@ jobs:
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
+      # Only main saves the cache: every branch saving its own copy of the DuckDB build would
+      # evict main's from the 10 GB the repository gets, and the next run would compile again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -64,12 +99,13 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
 
       - run: just setup
-      - run: just ci
+      - run: just ci-rust
 
   # Real Postgres and MySQL in containers. Linux only: the Windows and macOS runners have no
   # Linux container engine.
   integration:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +119,11 @@ jobs:
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
+      # Only main saves the cache: every branch saving its own copy of the DuckDB build would
+      # evict main's from the 10 GB the repository gets, and the next run would compile again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
 
@@ -91,6 +131,7 @@ jobs:
 
   deny:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

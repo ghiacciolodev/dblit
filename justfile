@@ -6,7 +6,9 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 export TAURI_APP_PATH := justfile_directory() / "crates" / "app"
 export TAURI_FRONTEND_PATH := justfile_directory() / "ui"
 
-ui := "pnpm --dir ui"
+# pnpm.cmd on Windows: PowerShell resolves `pnpm` to pnpm.ps1, which the default execution policy
+# refuses to run.
+ui := if os() == "windows" { "pnpm.cmd --dir ui" } else { "pnpm --dir ui" }
 
 # List the recipes
 default:
@@ -164,3 +166,16 @@ audit:
 
 # Everything CI checks
 ci: fmt-check lint test
+
+# The Rust half of `just ci`, which CI runs on each system
+ci-rust: build-ui
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
+
+# The frontend half of `just ci`: the same on every system, so CI runs it once
+ci-ui:
+    {{ ui }} format:check
+    {{ ui }} lint
+    {{ ui }} test
+    {{ ui }} build

@@ -15,6 +15,9 @@ use std::time::Duration;
 use fantoccini::{Client, ClientBuilder, Locator};
 
 const DRIVER_PORT: u16 = 4444;
+
+/// The app's log folder in this run, quoted in failure messages.
+static LOGS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 const WAIT: Duration = Duration::from_secs(20);
 
 fn root() -> PathBuf {
@@ -35,22 +38,6 @@ impl Drop for Driver {
 }
 
 async fn start() -> (Driver, Client) {
-    let home = tempfile::tempdir().expect("temp folder");
-    let mut command = tokio::process::Command::new("tauri-driver");
-    command
-        .args(["--port", &DRIVER_PORT.to_string()])
-        .env("DBLIT_DATA_DIR", home.path().join("data"))
-        .env("DBLIT_CONFIG_DIR", home.path().join("config"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Ok(edge) = std::env::var("EDGE_DRIVER") {
-        command.args(["--native-driver", &edge]);
-    }
-    let child = command
-        .spawn()
-        .expect("tauri-driver could not start: install it with `cargo install tauri-driver`");
-    tokio::time::sleep(Duration::from_secs(2)).await;
-
     let app = root().join("target/debug/dblit.exe");
     assert!(
         app.exists(),
@@ -63,12 +50,35 @@ async fn start() -> (Driver, Client) {
         "{} is missing: run `just seed`",
         sample.display()
     );
+
+    let home = tempfile::tempdir().expect("temp folder");
+    let _ = LOGS.set(home.path().join("data").join("logs"));
+    // English to start with, whatever the language of the machine: the test reads labels.
+    let config = home.path().join("config");
+    std::fs::create_dir_all(&config).expect("config folder");
+    std::fs::write(config.join("config.toml"), "[general]\nlanguage = \"en\"\n")
+        .expect("write the configuration");
+
+    let mut command = tokio::process::Command::new("tauri-driver");
+    command
+        .args(["--port", &DRIVER_PORT.to_string()])
+        .env("DBLIT_DATA_DIR", home.path().join("data"))
+        .env("DBLIT_CONFIG_DIR", &config)
+        // Not as an argument: the Edge WebDriver puts `--` in front of every one.
+        .env("DBLIT_OPEN", &sample)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(edge) = std::env::var("EDGE_DRIVER") {
+        command.args(["--native-driver", &edge]);
+    }
+    let child = command
+        .spawn()
+        .expect("tauri-driver could not start: install it with `cargo install tauri-driver`");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
     let capabilities = serde_json::json!({
         "browserName": "wry",
-        "tauri:options": {
-            "application": app,
-            "args": [sample],
-        }
+        "tauri:options": { "application": app }
     });
     let client = ClientBuilder::new(hyper_util::client::legacy::connect::HttpConnector::new())
         .capabilities(capabilities.as_object().expect("an object").clone())
@@ -78,16 +88,32 @@ async fn start() -> (Driver, Client) {
     (Driver { child, _home: home }, client)
 }
 
+/// What the window shows, for a failure message: without it a timeout says nothing about why.
+async fn page(client: &Client) -> String {
+    let url = client.current_url().await.map(|u| u.to_string());
+    let body = match client.find(Locator::Css("body")).await {
+        Ok(body) => body.text().await.unwrap_or_default(),
+        Err(e) => format!("(no body: {e})"),
+    };
+    let mut logs = String::new();
+    if let Some(entries) = LOGS.get().and_then(|dir| std::fs::read_dir(dir).ok()) {
+        for entry in entries.flatten() {
+            logs.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+    }
+    format!("url {url:?}, page text:\n{body}\napp log:\n{logs}")
+}
+
 async fn text_of(client: &Client, css: &str) -> String {
-    client
+    match client
         .wait()
         .at_most(WAIT)
         .for_element(Locator::Css(css))
         .await
-        .unwrap_or_else(|e| panic!("no {css}: {e}"))
-        .text()
-        .await
-        .unwrap_or_default()
+    {
+        Ok(element) => element.text().await.unwrap_or_default(),
+        Err(e) => panic!("no {css}: {e}\n{}", page(client).await),
+    }
 }
 
 async fn button(client: &Client, label: &str) -> fantoccini::elements::Element {
@@ -161,6 +187,27 @@ async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
     let run = button(&client, "Esegui").await;
     assert!(run.is_displayed().await.unwrap_or(false));
     assert_eq!(text_of(&client, "header .db").await, "shop.sqlite");
+
+    // The backend writes in English; the reason for the refusal shows in Italian anyway.
+    let editor = client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::Css(".cm-content"))
+        .await
+        .expect("no editor after the reload");
+    editor.click().await.expect("focus the editor");
+    editor
+        .send_keys(&format!("{}a", char::from(fantoccini::key::Key::Control)))
+        .await
+        .expect("select all");
+    editor
+        .send_keys("DELETE FROM clienti")
+        .await
+        .expect("type a write");
+    run.click().await.expect("run");
+    let refused = text_of(&client, ".note.error").await;
+    assert!(refused.contains("Non eseguita"), "{refused}");
+    assert!(refused.contains("solo query che leggono dati"), "{refused}");
 
     client.close().await.expect("close the session");
 }

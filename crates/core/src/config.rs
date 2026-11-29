@@ -25,6 +25,7 @@ const RESERVED_ENV_KEYS: &[&str] = &[
     "CONFIG_DIR",
     "DATA_DIR",
     "LOG",
+    "OPEN",
     "TEST_REUSE_DEV_DB",
 ];
 /// The key for the model API, for the command line and machines without a keychain. The app

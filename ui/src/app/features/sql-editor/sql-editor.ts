@@ -124,7 +124,9 @@ export class SqlEditor implements OnDestroy {
           editorTheme,
           editorHighlight,
           placeholder('SELECT ... FROM ... JOIN ...'),
-          EditorView.contentAttributes.of({ 'aria-label': 'SQL query' }),
+          EditorView.contentAttributes.of({
+            'aria-label': $localize`:@@editor.ariaLabel:SQL query`,
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               this.session.setQuery(update.state.doc.toString());

@@ -161,8 +161,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     ])
 }
 
-/// Starts the app. A database file given as the first argument opens right away, which is also
-/// what "Open with" from the file manager does.
+/// A database file to open at start, like the first argument.
+const OPEN_ENV: &str = "DBLIT_OPEN";
+
+/// Starts the app. A database file given as the first argument (or in `DBLIT_OPEN`) opens right
+/// away, which is also what "Open with" from the file manager does.
 ///
 /// # Errors
 ///
@@ -170,11 +173,20 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 /// window. Configuration problems are not errors: they are logged and shown in the UI.
 pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
     let paths = AppPaths::resolve()?;
+    // Before anything opens them: the logs are among the files that move.
+    let moved = paths.move_legacy_files();
     let loaded = config::load(&paths.config_file);
     // Dropping the guard flushes buffered log lines, so it must live until the app exits.
     let _log_guard = logging::init(&paths.log_dir, &loaded.config.logging.level)?;
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting dblit");
+    match moved {
+        Ok(moved) if !moved.is_empty() => {
+            tracing::info!(?moved, "moved files from the folders of an earlier version");
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, "files of an earlier version could not be moved"),
+    }
     dblit_core::llm::install_tls_provider();
     for warning in &loaded.warnings {
         tracing::warn!(%warning, "configuration value ignored");
@@ -197,7 +209,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
         }
     })?;
 
-    let initial = std::env::args_os().nth(1).map(PathBuf::from);
+    // DBLIT_OPEN does the same as the argument where no plain argument can be passed: the Edge
+    // WebDriver that runs the end-to-end tests puts `--` in front of every argument.
+    let initial = std::env::var_os(OPEN_ENV)
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::args_os().nth(1))
+        .map(PathBuf::from);
     let session = initial.and_then(|path| {
         tauri::async_runtime::block_on(session::open_file(&store, &path))
             .map(Arc::new)
@@ -477,6 +494,129 @@ mod tests {
             }
         }
         assert!(low.is_empty(), "{low:#?}");
+    }
+
+    /// The Rust string literal at the start of `src`, if there is one.
+    fn literal(src: &str) -> Option<String> {
+        let mut chars = src.strip_prefix('"')?.chars().peekable();
+        let mut out = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => return Some(out),
+                '\\' => match chars.next()? {
+                    '\n' | '\r' => {
+                        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                            chars.next();
+                        }
+                    }
+                    'n' => out.push('\n'),
+                    other => out.push(other),
+                },
+                other => out.push(other),
+            }
+        }
+        None
+    }
+
+    /// Placeholders differ in format (`{0:?}`, `{cost:.0}`), not in meaning.
+    fn shape(template: &str) -> String {
+        let mut out = String::new();
+        let mut inside = false;
+        for c in template.chars() {
+            match (c, inside) {
+                ('{', _) => inside = true,
+                ('}', true) => {
+                    inside = false;
+                    out.push_str("{}");
+                }
+                (_, true) => {}
+                (c, false) => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// Every fixed message the backend can send to the interface has an English template in
+    /// `backend-text.ts`, which renders it in the interface language. Without this a new error
+    /// would show in English in the Italian interface and nobody would notice.
+    #[test]
+    fn every_backend_message_has_a_translation() {
+        fn messages(src: &str, found: &mut Vec<String>) {
+            for (at, _) in src.match_indices("#[error(") {
+                if let Some(text) = literal(src[at + 8..].trim_start()) {
+                    found.push(text);
+                }
+            }
+            for (at, _) in src.match_indices("CommandError::new(") {
+                let rest = src[at + 18..].trim_start();
+                let Some(rest) = rest.strip_prefix("ErrorCode::") else {
+                    continue;
+                };
+                let Some((_, rest)) = rest.split_once(',') else {
+                    continue;
+                };
+                let rest = rest.trim_start();
+                let rest = rest.strip_prefix("format!(").map_or(rest, str::trim_start);
+                if let Some(text) = literal(rest) {
+                    found.push(text);
+                }
+            }
+        }
+        fn walk(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("read sources").flatten() {
+                let path = entry.path();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if path.is_dir() {
+                    if name != "tests" {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    // Tests, the command line evaluation and startup failures never reach the
+                    // interface; lib.rs also holds this test and its markers.
+                    && !matches!(name, "tests.rs" | "eval.rs" | "logging.rs" | "lib.rs" | "main.rs")
+                {
+                    messages(&std::fs::read_to_string(&path).expect("read source"), found);
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        walk(&root.join("crates/core/src"), &mut found);
+        walk(&root.join("crates/app/src"), &mut found);
+        assert!(
+            found.len() > 50,
+            "the scan found only {} messages",
+            found.len()
+        );
+
+        let catalog = std::fs::read_to_string(root.join("ui/src/app/core/backend-text.ts"))
+            .expect("read backend-text.ts");
+        let mut templates = std::collections::HashSet::new();
+        for (at, _) in catalog.match_indices('[') {
+            let rest = catalog[at + 1..].trim_start();
+            let quote = rest.chars().next();
+            if let Some(q @ ('\'' | '"')) = quote
+                && let Some(end) = rest[1..].find(q)
+            {
+                templates.insert(shape(&rest[1..=end]));
+            }
+        }
+
+        let missing: Vec<_> = found
+            .iter()
+            .map(|m| shape(m))
+            // Messages that are only a placeholder pass a lower message or a server's own text
+            // through.
+            .filter(|m| m.replace("{}", "").chars().any(char::is_alphabetic))
+            .filter(|m| !templates.contains(m))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add these to ui/src/app/core/backend-text.ts: {missing:#?}"
+        );
     }
 
     /// Writes the bindings; run through `just bindings`.

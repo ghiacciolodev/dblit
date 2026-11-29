@@ -230,6 +230,7 @@ pub fn analyze(sql: &str, schema: &Schema) -> QueryFootprint {
         return QueryFootprint::empty(true);
     }
     let lines = LineIndex::new(sql);
+    let sql = &*crate::dialect::plain_spaces(sql, schema.dialect);
     match Parser::parse_sql(schema.dialect.parser_dialect().as_ref(), sql) {
         Ok(statements) => {
             let mut analyzer = scope::Analyzer::new(schema, &lines);
@@ -266,8 +267,9 @@ pub fn analyze(sql: &str, schema: &Schema) -> QueryFootprint {
 ///
 /// Returns the parser message when the query does not parse.
 pub fn format(sql: &str, dialect: crate::dialect::Dialect) -> Result<String, String> {
+    let sql = crate::dialect::plain_spaces(sql, dialect);
     let statements =
-        Parser::parse_sql(dialect.parser_dialect().as_ref(), sql).map_err(|e| e.to_string())?;
+        Parser::parse_sql(dialect.parser_dialect().as_ref(), &sql).map_err(|e| e.to_string())?;
     Ok(statements
         .iter()
         .map(|s| format!("{s:#}"))

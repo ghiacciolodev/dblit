@@ -68,7 +68,12 @@ and `eval` runs the same questions against a service.
   `latest.json`, to upload to a GitHub release tagged `v<version>`.
 - `just e2e` drives the real app through `tauri-driver` (`cargo install tauri-driver --locked`)
   and the Edge WebDriver that matches the installed WebView2 (`msedgedriver.exe` on PATH, or its
-  path in `EDGE_DRIVER`). It runs with its own temporary data and configuration.
+  path in `EDGE_DRIVER`). Its version must match WebView2's: the `pv` value under
+  `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`,
+  downloaded from `https://msedgedriver.microsoft.com/<version>/edgedriver_win64.zip`. It runs
+  with its own temporary data and configuration, in English whatever the system language, and
+  opens the sample through `DBLIT_OPEN`: the Edge WebDriver puts `--` in front of every
+  argument, so the path cannot be one.
 - `just fuzz guard` or `just fuzz analyze` need the nightly toolchain and cargo-fuzz; the manual
   `fuzz` workflow runs them on Linux.
 

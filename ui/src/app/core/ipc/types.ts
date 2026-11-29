@@ -1,3 +1,5 @@
+import { backendText } from '../backend-text';
+
 // The bindings export a Serialize and a Deserialize shape for some types. Data coming from Rust
 // is always the Serialize shape, so the rest of the app uses these names.
 export type {
@@ -52,10 +54,13 @@ export type {
   UpdateInfo,
 } from './bindings';
 
-/** Commands reject with a CommandError; anything else is a Tauri-level failure. */
+/**
+ * Commands reject with a CommandError; anything else is a Tauri-level failure. The backend
+ * writes in English, so its fixed messages are put in the interface language here.
+ */
 export function errorMessage(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String((error as { message: unknown }).message);
+    return backendText(String((error as { message: unknown }).message));
   }
   return String(error);
 }

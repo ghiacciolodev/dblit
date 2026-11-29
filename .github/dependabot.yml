@@ -28,3 +28,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # The development containers, pinned by digest in dev/compose.yaml.
+  - package-ecosystem: docker-compose
+    directory: /dev
+    schedule:
+      interval: weekly

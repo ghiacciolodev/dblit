@@ -13,7 +13,46 @@
   @if (store.info(); as info) {
     <span class="version" i18n="@@app.version">version {{ info.version }}</span>
   }
+  <select
+    class="language"
+    aria-label="Language"
+    i18n-aria-label="@@app.language"
+    [value]="store.language()"
+    (change)="setLanguage($any($event.target).value)"
+  >
+    <option value="system" i18n="@@app.languageSystem">System language</option>
+    <!-- Each language is named in itself, so it can be found whatever the current one. -->
+    <option value="en">English</option>
+    <option value="it">Italiano</option>
+  </select>
 </header>
+
+@if (store.update(); as update) {
+  <section class="panel panel-update" role="status">
+    <p i18n="@@app.updateAvailable">
+      dblit {{ update.version }} is available (this is {{ update.current_version }}). The update is
+      checked against dblit's signature before it is installed.
+    </p>
+    @if (store.installing(); as percent) {
+      <progress max="100" [value]="percent"></progress>
+    } @else if (store.installing() === 0) {
+      <progress></progress>
+    } @else {
+      <button
+        type="button"
+        class="primary"
+        (click)="store.installUpdate()"
+        i18n="@@app.updateInstall"
+      >
+        Install and restart
+      </button>
+      <button type="button" (click)="store.update.set(null)" i18n="@@app.updateLater">Later</button>
+    }
+    @if (store.updateError(); as error) {
+      <p class="error" role="alert">{{ error }}</p>
+    }
+  </section>
+}
 
 @if (store.loadError(); as error) {
   <section class="panel panel-error" role="alert">

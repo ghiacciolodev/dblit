@@ -115,6 +115,11 @@ eval *args:
 eval-hostile *args:
     cargo run -q -p dblit-cli -- eval samples/shop-hostile.sqlite --dataset evals/shop-hostile.toml {{ args }}
 
+# Extract the interface's texts into ui/src/locale/messages.json; translations go in
+# messages.it.json, and a build with a text missing there fails
+i18n:
+    {{ ui }} exec ng extract-i18n --format json --output-path src/locale
+
 # Regenerate ui/src/app/core/ipc/bindings.ts from the Rust commands
 bindings:
     cargo test -p dblit-app --lib -- --ignored write_bindings
@@ -122,9 +127,35 @@ bindings:
 build-ui:
     {{ ui }} build
 
-# Installer for the current platform
+# Installer for the current platform, without update signatures: for trying it locally
 bundle:
-    {{ ui }} tauri build
+    {{ ui }} tauri build --config ../crates/app/tauri.unsigned.conf.json
+
+# The key pair that signs updates. The private key stays in ~/.tauri, out of the repository:
+# keep a copy in a password manager, as without it no update can ever be published again.
+# Then put the public key (the .pub file's content) in plugins.updater.pubkey in
+# crates/app/tauri.conf.json.
+updater-keys:
+    {{ ui }} tauri signer generate -w "{{ home_directory() }}/.tauri/dblit-updater.key"
+
+# A signed release: the NSIS installer, its .sig and latest.json for the updater, in
+# target/release/bundle/nsis. Upload the three to a GitHub release tagged v<version>.
+release:
+    {{ dev_tool }} release
+
+# The app as the end-to-end tests drive it: a debug build on the built interface, no installer
+e2e-build:
+    {{ ui }} tauri build --debug --no-bundle --config ../crates/app/tauri.unsigned.conf.json
+
+# End-to-end: the real app through tauri-driver (cargo install tauri-driver --locked) and the
+# Edge WebDriver matching WebView2 (msedgedriver.exe on PATH, or its path in EDGE_DRIVER)
+e2e: e2e-build
+    cd e2e; cargo test
+
+# Fuzz the guard or the analyzer for a few minutes (needs the nightly toolchain and cargo-fuzz:
+# rustup toolchain install nightly; cargo +nightly install cargo-fuzz)
+fuzz target="guard" seconds="120":
+    cd fuzz; cargo +nightly fuzz run {{ target }} corpus/{{ target }} -- -max_total_time={{ seconds }} -max_len=4096
 
 # Licences, advisories and allowed sources for Rust crates; known vulnerabilities in npm packages
 audit:

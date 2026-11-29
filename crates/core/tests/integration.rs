@@ -64,7 +64,7 @@ async fn postgres() -> Target {
             _container: None,
         };
     }
-    let container = GenericImage::new("postgres", "17-alpine")
+    let container = GenericImage::new("postgres", dblit_test_support::POSTGRES_TAG)
         .with_exposed_port(5432.tcp())
         // Printed only by the final server, after the image's own init step.
         .with_wait_for(WaitFor::message_on_stderr("listening on IPv4 address"))
@@ -116,7 +116,7 @@ async fn mysql() -> Target {
             _container: None,
         };
     }
-    let container = GenericImage::new("mysql", "8.4")
+    let container = GenericImage::new("mysql", dblit_test_support::MYSQL_TAG)
         .with_exposed_port(3306.tcp())
         // The temporary init server listens on port 0; only the final one prints port 3306.
         .with_wait_for(WaitFor::message_on_stderr("port: 3306"))
@@ -359,7 +359,7 @@ exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=$dest/server.crt \
         "/../../dev/postgres/pg_hba_tls.conf"
     ))
     .unwrap();
-    let container = GenericImage::new("postgres", "17-alpine")
+    let container = GenericImage::new("postgres", dblit_test_support::POSTGRES_TAG)
         .with_exposed_port(5432.tcp())
         .with_wait_for(WaitFor::message_on_stderr("listening on IPv4 address"))
         .with_env_var("POSTGRES_USER", "dblit_admin")
@@ -451,4 +451,39 @@ async fn tls_is_verified_against_the_ca_and_the_host_name() {
         .is_err()
     );
     let _ = std::fs::remove_dir_all(&certs);
+}
+
+/// The planner's estimate grows with the query: a self-join of the order lines costs far more
+/// than counting the countries, and neither runs.
+#[tokio::test]
+async fn the_servers_estimate_what_a_query_costs() {
+    for (engine, target) in [
+        (ServerEngine::Postgres, postgres().await),
+        (ServerEngine::Mysql, mysql().await),
+    ] {
+        let db = connect(engine, &target, "dblit_ro").await;
+        let estimate = |sql: &'static str| {
+            let db = &db;
+            async move {
+                let guarded = guard(
+                    sql,
+                    &GuardContext {
+                        dialect: db.kind().dialect(),
+                        max_rows: 1000,
+                    },
+                )
+                .unwrap();
+                exec::estimated_cost(db, &guarded).await.unwrap()
+            }
+        };
+        let small = estimate("SELECT COUNT(*) FROM paesi")
+            .await
+            .expect("an estimate");
+        let large = estimate(
+            "SELECT COUNT(*) FROM righe_ordine a JOIN righe_ordine b ON a.prodotto_id = b.prodotto_id",
+        )
+        .await
+        .expect("an estimate");
+        assert!(large > small * 10.0, "{engine:?}: {small} then {large}");
+    }
 }

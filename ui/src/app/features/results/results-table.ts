@@ -2,9 +2,13 @@ import { ScrollingModule } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 
 import { COMMANDS } from '../../core/ipc/commands';
-import { Cell, CellKind, errorMessage } from '../../core/ipc/types';
+import { CellKind, errorMessage } from '../../core/ipc/types';
+import { cellText } from './cell';
 import { SessionStore } from '../../core/session.store';
+import { ResultsChart, chartData } from './chart';
 import { toCsv, toTsv } from './export';
+
+export { cellText } from './cell';
 
 const ROW_HEIGHT = 26;
 const CHAR_WIDTH = 7.5;
@@ -15,22 +19,9 @@ const SAMPLE_ROWS = 50;
 
 const NUMERIC: ReadonlySet<CellKind> = new Set<CellKind>(['integer', 'real', 'decimal']);
 
-/** Values always render as text through interpolation, never as HTML. */
-export function cellText(cell: Cell): string {
-  if (cell === null) {
-    return 'NULL';
-  }
-  if (typeof cell === 'number' && !Number.isInteger(cell)) {
-    // A double has 15 reliable significant digits; beyond them SUM(0.1 + 0.2) shows noise
-    // such as 0.30000000000000004 that is not in the data.
-    return String(Number(cell.toPrecision(15)));
-  }
-  return typeof cell === 'string' ? cell : String(cell);
-}
-
 @Component({
   selector: 'app-results-table',
-  imports: [ScrollingModule],
+  imports: [ScrollingModule, ResultsChart],
   templateUrl: './results-table.html',
   styleUrl: './results-table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,6 +32,12 @@ export class ResultsTable {
   protected readonly text = cellText;
 
   protected readonly result = this.session.result;
+  /** The result as a chart, when its columns make one. */
+  protected readonly chart = computed(() => {
+    const result = this.result();
+    return result ? chartData(result) : null;
+  });
+  protected readonly view = signal<'table' | 'chart'>('table');
   private readonly commands = inject(COMMANDS);
   /** What the last copy or export did, shown next to the buttons for a moment. */
   protected readonly exported = signal<string | null>(null);

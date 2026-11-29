@@ -18,12 +18,15 @@ tauri-build.workspace = true
 dblit-core = { workspace = true, features = ["specta"] }
 getrandom.workspace = true
 secrecy.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
 serde.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
 tauri.workspace = true
 # Used from Rust only: the webview gets no dialog permission, it receives the chosen path.
 tauri-plugin-dialog.workspace = true
+tauri-plugin-updater.workspace = true
 tauri-specta.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -31,9 +34,6 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -4,6 +4,9 @@ use std::path::Path;
 const COMMANDS: &[&str] = &[
     "app_info",
     "get_config",
+    "set_language",
+    "check_update",
+    "install_update",
     "current_database",
     "open_database",
     "open_recent",

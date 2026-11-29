@@ -103,3 +103,18 @@
   font: inherit;
   padding: 0 0.5rem;
 }
+
+.view {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.view button {
+  font: inherit;
+  padding: 0 0.5rem;
+}
+
+.view button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

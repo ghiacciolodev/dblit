@@ -9,6 +9,21 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigSnapshot_Serialize>("get_config", undefined, options),
+	/**
+	 *  Saves the interface language in `config.toml` and returns the one to show now (`en` or
+	 *  `it`); the page then loads the interface built for it.
+	 */
+	setLanguage: (language: Language, options?: InvokeOptions) => __TAURI_INVOKE<string>("set_language", { language }, options),
+	/**
+	 *  Whether a newer version is out. `None` when this is the newest, when updates are turned off
+	 *  (`general.check_updates = false`) and in development builds, which have nothing to update.
+	 */
+	checkUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateInfo_Serialize | null>("check_update", undefined, options),
+	/**
+	 *  Downloads the newer version, checks its signature, installs it and restarts. `on_progress`
+	 *  gets the percentage downloaded, when the server says the size.
+	 */
+	installUpdate: (onProgress: Channel<number>, options?: InvokeOptions) => __TAURI_INVOKE<null>("install_update", { onProgress }, options),
 	/**  The database already open, for example from the command line or before a reload. */
 	currentDatabase: (options?: InvokeOptions) => __TAURI_INVOKE<OpenedDatabase_Serialize | null>("current_database", undefined, options),
 	/**
@@ -76,7 +91,7 @@ export const commands = {
 	 *  Runs a query through the guard, read-only, with the configured row and time limits. A new
 	 *  run cancels the one still going.
 	 */
-	runQuery: (sql: string, options?: InvokeOptions) => __TAURI_INVOKE<QueryResult>("run_query", { sql }, options),
+	runQuery: (sql: string, confirmCost: boolean, options?: InvokeOptions) => __TAURI_INVOKE<QueryResult>("run_query", { sql, confirmCost }, options),
 	cancelQuery: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_query", undefined, options),
 	queryHistory: (options?: InvokeOptions) => __TAURI_INVOKE<HistoryEntry_Serialize[]>("query_history", undefined, options),
 	saveTablePosition: (position: TablePosition, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_table_position", { position }, options),
@@ -484,6 +499,11 @@ export type Dialect = "sqlite" | "duckdb" | "postgres" | "mysql";
 
 export type ErrorCode = "no_database" | "open_failed" | "connect_failed" | "keychain" | "introspection_failed" | "invalid_input" | "not_allowed" | "query_refused" | "query_failed" | 
 /**
+ *  The planner expects the query to cost more than `limits.explain_cost_threshold`: run it
+ *  again with `confirm_cost` once the user agrees.
+ */
+"cost_above_threshold" | 
+/**
  *  The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
  *  `trust_host_key` records it once the user confirms.
  */
@@ -515,11 +535,21 @@ export type General = General_Serialize | General_Deserialize;
 export type General_Deserialize = {
 	language?: Language,
 	theme?: Theme,
+	/**
+	 *  Look for a newer version on the project's GitHub releases at start. The check tells
+	 *  GitHub that a copy of dblit is running from this address, so it can be turned off.
+	 */
+	check_updates?: boolean,
 };
 
 export type General_Serialize = {
 	language: Language,
 	theme: Theme,
+	/**
+	 *  Look for a newer version on the project's GitHub releases at start. The check tells
+	 *  GitHub that a copy of dblit is running from this address, so it can be turned off.
+	 */
+	check_updates: boolean,
 };
 
 export type HistoryEntry = HistoryEntry_Serialize | HistoryEntry_Deserialize;
@@ -1186,6 +1216,25 @@ export type TlsSettings_Serialize = {
 	/**  Client certificate and key (PEM) for servers that require mutual TLS. */
 	client_cert_file: string | null,
 	client_key_file: string | null,
+};
+
+/**  A newer version than the one running. */
+export type UpdateInfo = UpdateInfo_Serialize | UpdateInfo_Deserialize;
+
+/**  A newer version than the one running. */
+export type UpdateInfo_Deserialize = {
+	version: string,
+	current_version: string,
+	/**  The release notes, as written on the release. */
+	notes?: string | null,
+};
+
+/**  A newer version than the one running. */
+export type UpdateInfo_Serialize = {
+	version: string,
+	current_version: string,
+	/**  The release notes, as written on the release. */
+	notes: string | null,
 };
 
 export type WriteAccess = {

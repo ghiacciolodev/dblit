@@ -25,3 +25,6 @@
 
 .DS_Store
 Thumbs.db
+# Fuzzing: findings and the corpus it grows, apart from the seeds kept in git.
+/fuzz/artifacts/
+/fuzz/coverage/

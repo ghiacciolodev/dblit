@@ -12,6 +12,7 @@ version = 1
 [general]
 language = "system"          # system | it | en
 theme = "system"             # system | light | dark
+check_updates = true         # look for a newer version on GitHub at start
 
 # The model runs locally with Ollama (https://ollama.com) unless provider = "api".
 # Either way it receives the schema and your notes, never values read from the database.

@@ -1,0 +1,44 @@
+name: fuzz
+
+# The guard and the analyzer against random input, guided by coverage (cargo-fuzz, libFuzzer).
+# Manual only while Actions minutes are short; meant to become nightly with the rest of CI.
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "300"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SECONDS_PER_TARGET: ${{ inputs.seconds }}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [guard, analyze]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+
+      - name: Fuzz ${{ matrix.target }}
+        run: |
+          case "$SECONDS_PER_TARGET" in
+            ''|*[!0-9]*) echo "seconds must be a number"; exit 1 ;;
+          esac
+          cd fuzz
+          cargo +nightly fuzz run "${{ matrix.target }}" corpus/${{ matrix.target }} -- \
+            -max_total_time="$SECONDS_PER_TARGET" -max_len=4096

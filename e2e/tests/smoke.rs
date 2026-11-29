@@ -1,0 +1,166 @@
+//! The built app, end to end: it opens a sample database given on the command line, draws the
+//! diagram, runs a query from the editor and switches language. Everything a unit test fakes
+//! is real here: the IPC permissions, the content security policy, the WebView.
+//!
+//! Needs, on PATH or in the environment:
+//! - `tauri-driver` (`cargo install tauri-driver --locked`);
+//! - the Microsoft Edge WebDriver matching the installed WebView2, as `msedgedriver.exe` on
+//!   PATH or in `EDGE_DRIVER`;
+//! - the app built with `just e2e-build`, which `just e2e` does first.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use fantoccini::{Client, ClientBuilder, Locator};
+
+const DRIVER_PORT: u16 = 4444;
+const WAIT: Duration = Duration::from_secs(20);
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The driver, with the app's data and configuration in a folder of its own: the test never
+/// touches the developer's saved connections, keys or history.
+struct Driver {
+    child: tokio::process::Child,
+    _home: tempfile::TempDir,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+async fn start() -> (Driver, Client) {
+    let home = tempfile::tempdir().expect("temp folder");
+    let mut command = tokio::process::Command::new("tauri-driver");
+    command
+        .args(["--port", &DRIVER_PORT.to_string()])
+        .env("DBLIT_DATA_DIR", home.path().join("data"))
+        .env("DBLIT_CONFIG_DIR", home.path().join("config"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(edge) = std::env::var("EDGE_DRIVER") {
+        command.args(["--native-driver", &edge]);
+    }
+    let child = command
+        .spawn()
+        .expect("tauri-driver could not start: install it with `cargo install tauri-driver`");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let app = root().join("target/debug/dblit.exe");
+    assert!(
+        app.exists(),
+        "{} is missing: run `just e2e-build`",
+        app.display()
+    );
+    let sample = root().join("samples/shop.sqlite");
+    assert!(
+        sample.exists(),
+        "{} is missing: run `just seed`",
+        sample.display()
+    );
+    let capabilities = serde_json::json!({
+        "browserName": "wry",
+        "tauri:options": {
+            "application": app,
+            "args": [sample],
+        }
+    });
+    let client = ClientBuilder::new(hyper_util::client::legacy::connect::HttpConnector::new())
+        .capabilities(capabilities.as_object().expect("an object").clone())
+        .connect(&format!("http://127.0.0.1:{DRIVER_PORT}"))
+        .await
+        .expect("no WebDriver session: is msedgedriver on PATH or in EDGE_DRIVER?");
+    (Driver { child, _home: home }, client)
+}
+
+async fn text_of(client: &Client, css: &str) -> String {
+    client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::Css(css))
+        .await
+        .unwrap_or_else(|e| panic!("no {css}: {e}"))
+        .text()
+        .await
+        .unwrap_or_default()
+}
+
+async fn button(client: &Client, label: &str) -> fantoccini::elements::Element {
+    client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::XPath(&format!(
+            "//button[normalize-space(.)='{label}']"
+        )))
+        .await
+        .unwrap_or_else(|e| panic!("no button {label}: {e}"))
+}
+
+#[tokio::test]
+async fn the_app_opens_a_database_runs_a_query_and_speaks_italian() {
+    let (_driver, client) = start().await;
+
+    // The file from the command line is open and its tables are drawn.
+    let name = text_of(&client, "header .db").await;
+    assert_eq!(name, "shop.sqlite");
+    let tables = client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::Css("svg .table"))
+        .await
+        .map(|_| ());
+    assert!(tables.is_ok(), "the diagram drew no table");
+
+    // A query typed in the editor runs, read-only, and its rows show.
+    let editor = client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::Css(".cm-content"))
+        .await
+        .expect("no editor");
+    editor.click().await.expect("focus the editor");
+    editor
+        .send_keys("SELECT COUNT(*) AS n FROM clienti")
+        .await
+        .expect("type a query");
+    button(&client, "Run").await.click().await.expect("run");
+    let summary = text_of(&client, ".summary").await;
+    assert!(summary.contains("1 row"), "{summary}");
+
+    // A write is refused before it reaches the database. Ctrl+A selects the editor's text,
+    // so typing replaces it.
+    editor.click().await.expect("focus the editor");
+    editor
+        .send_keys(&format!("{}a", char::from(fantoccini::key::Key::Control)))
+        .await
+        .expect("select all");
+    editor
+        .send_keys("DELETE FROM clienti")
+        .await
+        .expect("type a write");
+    button(&client, "Run").await.click().await.expect("run");
+    let refused = text_of(&client, ".note.error").await;
+    assert!(refused.contains("Not run"), "{refused}");
+
+    // Italian: the page reloads in the other build, and the database is still open.
+    let language = client
+        .wait()
+        .at_most(WAIT)
+        .for_element(Locator::Css("select.language"))
+        .await
+        .expect("no language selector");
+    language
+        .select_by_value("it")
+        .await
+        .expect("choose Italian");
+    let run = button(&client, "Esegui").await;
+    assert!(run.is_displayed().await.unwrap_or(false));
+    assert_eq!(text_of(&client, "header .db").await, "shop.sqlite");
+
+    client.close().await.expect("close the session");
+}

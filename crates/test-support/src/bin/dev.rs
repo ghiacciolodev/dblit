@@ -1,4 +1,4 @@
-//! Development helpers behind `just setup`, `just seed` and `just certs`.
+//! Development helpers behind `just setup`, `just seed`, `just certs` and `just release`.
 
 use std::path::PathBuf;
 
@@ -25,6 +25,8 @@ enum Command {
     Certs,
     /// Make the key pair for the development SSH bastion in dev/ssh/keys, unless it exists.
     SshKeys,
+    /// Build the signed Windows installer and write latest.json for the updater.
+    Release,
 }
 
 #[tokio::main]
@@ -59,6 +61,10 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 println!(".env already exists, left as it is");
             }
+        }
+        Command::Release => {
+            let manifest = dblit_test_support::release::run(&root)?;
+            println!("release ready: {}", manifest.display());
         }
         Command::SshKeys => {
             let folder = root.join("dev").join("ssh").join("keys");

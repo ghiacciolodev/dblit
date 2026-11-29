@@ -167,6 +167,86 @@ impl Collector {
     }
 }
 
+/// Longest wait for a plan: planning is fast, a slow one means a busy server.
+const PLAN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The planner's estimate of what `query` costs, in the server's own units, without running it:
+/// `EXPLAIN`, not `EXPLAIN ANALYZE`, inside a read-only transaction. `None` for SQLite and
+/// DuckDB, which have no comparable estimate, and when the plan cannot be read.
+///
+/// # Errors
+///
+/// Fails when the server refuses the plan, as it would refuse the query.
+pub async fn estimated_cost(db: &Database, query: &GuardedQuery) -> Result<Option<f64>, ExecError> {
+    if query
+        .sql()
+        .trim_start()
+        .to_lowercase()
+        .starts_with("explain")
+    {
+        return Ok(None);
+    }
+    let plan = async {
+        match db.engine() {
+            Engine::Sqlite(_) | Engine::Duckdb(_) => Ok(None),
+            Engine::Postgres(pool) => {
+                let mut tx = pool
+                    .begin_with("BEGIN TRANSACTION READ ONLY")
+                    .await
+                    .map_err(ExecError::Server)?;
+                let lines: Vec<String> =
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {}", query.sql())))
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(ExecError::Server)?;
+                let _ = tx.rollback().await;
+                Ok(lines.first().and_then(|line| postgres_cost(line)))
+            }
+            Engine::Mysql(pool) => {
+                let mut tx = pool
+                    .begin_with("START TRANSACTION READ ONLY")
+                    .await
+                    .map_err(ExecError::Server)?;
+                let plan: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "EXPLAIN FORMAT=JSON {}",
+                    query.sql()
+                )))
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(ExecError::Server)?;
+                let _ = tx.rollback().await;
+                Ok(plan.as_deref().and_then(mysql_cost))
+            }
+        }
+    };
+    tokio::time::timeout(PLAN_TIMEOUT, plan)
+        .await
+        .unwrap_or(Ok(None))
+}
+
+/// The total cost from the first line of a Postgres text plan:
+/// `Seq Scan on t  (cost=0.00..35.50 rows=2550 width=4)` gives 35.5.
+#[must_use]
+pub fn postgres_cost(line: &str) -> Option<f64> {
+    let after = &line[line.find("cost=")? + "cost=".len()..];
+    let total = after.split_once("..")?.1;
+    let number: String = total
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    number.parse().ok()
+}
+
+/// `query_block.cost_info.query_cost` from a MySQL JSON plan, which writes it as a string.
+#[must_use]
+pub fn mysql_cost(plan: &str) -> Option<f64> {
+    let plan: serde_json::Value = serde_json::from_str(plan).ok()?;
+    let cost = &plan["query_block"]["cost_info"]["query_cost"];
+    cost.as_str()
+        .and_then(|s| s.parse().ok())
+        .or_else(|| cost.as_f64())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -322,5 +402,46 @@ mod tests {
                 Err(ExecError::Sqlite(_) | ExecError::Duckdb(_))
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+
+    #[test]
+    fn plans_give_their_cost() {
+        assert_eq!(
+            postgres_cost("Seq Scan on orders  (cost=0.00..1234.56 rows=50000 width=40)"),
+            Some(1234.56)
+        );
+        assert_eq!(
+            postgres_cost("Hash Join  (cost=270.00..98765.25 rows=10 width=8)"),
+            Some(98765.25)
+        );
+        assert_eq!(postgres_cost("Result"), None);
+        assert_eq!(
+            mysql_cost(r#"{"query_block": {"cost_info": {"query_cost": "2500.75"}}}"#),
+            Some(2500.75)
+        );
+        assert_eq!(mysql_cost(r#"{"query_block": {}}"#), None);
+        assert_eq!(mysql_cost("not json"), None);
+    }
+
+    #[tokio::test]
+    async fn files_have_no_estimate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path =
+            crate::test_support::sqlite_fixture(dir.path(), "CREATE TABLE t (a INTEGER);").await;
+        let db = Database::open_file(&path).await.unwrap();
+        let query = crate::guard::guard(
+            "SELECT * FROM t",
+            &crate::guard::GuardContext {
+                dialect: db.kind().dialect(),
+                max_rows: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(estimated_cost(&db, &query).await.unwrap(), None);
     }
 }

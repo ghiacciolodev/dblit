@@ -6,6 +6,7 @@ mod export;
 mod import;
 mod logging;
 mod session;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -72,6 +73,22 @@ impl AppState {
     }
 }
 
+/// The main window, on the interface built for `language`. Built interfaces hold one per
+/// language (`en/`, `it/`); the development server holds only the source one, at its root.
+fn open_window(app: &mut tauri::App, language: &str) -> tauri::Result<()> {
+    let page = if tauri::is_dev() {
+        String::new()
+    } else {
+        format!("{language}/index.html")
+    };
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(page.into()))
+        .title("dblit")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(900.0, 600.0)
+        .build()?;
+    Ok(())
+}
+
 /// A cancellable task, tagged with an id so only its own finish clears the slot.
 pub(crate) type RunSlot = Mutex<Option<(u64, CancellationToken)>>;
 
@@ -101,6 +118,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(collect_commands![
         commands::app_info,
         commands::get_config,
+        commands::set_language,
+        update::check_update,
+        update::install_update,
         commands::current_database,
         commands::open_database,
         commands::open_recent,
@@ -155,6 +175,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
     let _log_guard = logging::init(&paths.log_dir, &loaded.config.logging.level)?;
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting dblit");
+    dblit_core::llm::install_tls_provider();
     for warning in &loaded.warnings {
         tracing::warn!(%warning, "configuration value ignored");
     }
@@ -193,9 +214,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
         .flatten();
     let model = Model::from_config(&llm, None, key)?;
 
+    let language = loaded
+        .config
+        .general
+        .language
+        .resolve(sys_locale::get_locale().as_deref());
     let builder = specta_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             paths,
             config: loaded,
@@ -215,6 +242,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> Result<(), StartupError> {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+            open_window(app, language)?;
             Ok(())
         })
         .run(context)?;
@@ -382,6 +410,73 @@ mod tests {
             &mut found,
         );
         assert!(found.is_empty(), "{found:#?}");
+    }
+
+    /// Every text colour of both themes reads at WCAG AA (4.5:1) on every background, and the
+    /// text on accent buttons too. axe cannot check contrast without a renderer; this can, from
+    /// the tokens in styles.css.
+    #[test]
+    fn theme_colours_meet_wcag_aa_contrast() {
+        fn tokens(css: &str, selector: &str) -> std::collections::HashMap<String, String> {
+            let start = css.find(selector).expect("theme block");
+            let end = start + css[start..].find('}').expect("block end");
+            css[start..end]
+                .lines()
+                .filter_map(|line| {
+                    let (name, value) = line.trim().strip_prefix("--")?.split_once(':')?;
+                    let value = value.trim().trim_end_matches(';');
+                    (value.len() == 7 && value.starts_with('#'))
+                        .then(|| (name.to_owned(), value.to_owned()))
+                })
+                .collect()
+        }
+        fn luminance(hex: &str) -> f64 {
+            let channel = |i: usize| {
+                let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).expect("hex")) / 255.0;
+                if c <= 0.039_28 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+        }
+        fn contrast(a: &str, b: &str) -> f64 {
+            let (x, y) = (luminance(a), luminance(b));
+            (x.max(y) + 0.05) / (x.min(y) + 0.05)
+        }
+        let css = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/styles.css"),
+        )
+        .expect("read styles.css");
+        let mut low = Vec::new();
+        for (theme, selector) in [("light", ":root {"), ("dark", ":root[data-theme='dark'] {")] {
+            let t = tokens(&css, selector);
+            let texts = [
+                "text",
+                "text-muted",
+                "accent",
+                "danger",
+                "ok",
+                "warning",
+                "syntax-keyword",
+                "syntax-string",
+                "syntax-number",
+            ];
+            for fg in texts {
+                for bg in ["bg", "surface", "surface-2"] {
+                    let ratio = contrast(&t[fg], &t[bg]);
+                    if ratio < 4.5 {
+                        low.push(format!("{theme}: {fg} on {bg} is {ratio:.2}"));
+                    }
+                }
+            }
+            let ratio = contrast(&t["accent-text"], &t["accent"]);
+            if ratio < 4.5 {
+                low.push(format!("{theme}: accent-text on accent is {ratio:.2}"));
+            }
+        }
+        assert!(low.is_empty(), "{low:#?}");
     }
 
     /// Writes the bindings; run through `just bindings`.

@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DOCUMENT,
+  LOCALE_ID,
   OnInit,
   effect,
   inject,
@@ -9,6 +10,8 @@ import {
 } from '@angular/core';
 
 import { AppStore } from './core/app.store';
+import { COMMANDS } from './core/ipc/commands';
+import { Language, errorMessage } from './core/ipc/types';
 import { SessionStore } from './core/session.store';
 import { AssistantPanel } from './features/assistant/assistant-panel';
 import { StartScreen } from './features/connections/start-screen';
@@ -28,6 +31,9 @@ export class App implements OnInit {
   protected readonly store = inject(AppStore);
   protected readonly session = inject(SessionStore);
   private readonly document = inject(DOCUMENT);
+  private readonly commands = inject(COMMANDS);
+  /** The language this interface was built in: `en` or `it`. */
+  protected readonly locale = inject(LOCALE_ID).slice(0, 2);
 
   protected readonly tab = signal<'results' | 'history'>('results');
 
@@ -51,8 +57,26 @@ export class App implements OnInit {
     });
   }
 
+  /**
+   * Saves the language and loads the interface built for it. The open database stays open in
+   * the backend, and the page finds it again when it starts.
+   */
+  protected async setLanguage(language: Language): Promise<void> {
+    try {
+      const shown = await this.commands.setLanguage(language);
+      if (shown !== this.locale) {
+        this.document.location.assign(new URL(`../${shown}/`, this.document.baseURI).href);
+      } else {
+        await this.store.load();
+      }
+    } catch (error) {
+      this.session.error.set(errorMessage(error));
+    }
+  }
+
   ngOnInit(): void {
     void this.store.load();
+    void this.store.checkUpdate();
     void this.session.restore();
   }
 }

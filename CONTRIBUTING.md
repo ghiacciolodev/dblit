@@ -56,6 +56,22 @@ and `eval` runs the same questions against a service.
   definitions. `--no-notes` measures what they add; `ask --notes <file>` uses them for one
   question.
 
+## Languages, releases and the extra test suites
+
+- The interface is in English and Italian. Texts are marked with `i18n` ids; `just i18n`
+  extracts them into `ui/src/locale/messages.json`, and the Italian goes in `messages.it.json`.
+  A production build fails when a text has no translation.
+- `just bundle` builds a local Windows installer without update signatures. `just updater-keys`
+  makes the key pair that signs updates (the private key stays in `~/.tauri`, keep a copy in a
+  password manager); its public key goes in `plugins.updater.pubkey` in
+  `crates/app/tauri.conf.json`. `just release` then builds the signed installer and
+  `latest.json`, to upload to a GitHub release tagged `v<version>`.
+- `just e2e` drives the real app through `tauri-driver` (`cargo install tauri-driver --locked`)
+  and the Edge WebDriver that matches the installed WebView2 (`msedgedriver.exe` on PATH, or its
+  path in `EDGE_DRIVER`). It runs with its own temporary data and configuration.
+- `just fuzz guard` or `just fuzz analyze` need the nightly toolchain and cargo-fuzz; the manual
+  `fuzz` workflow runs them on Linux.
+
 ## Development databases
 
 `just setup` writes `.env` with random passwords and the certificates in `dev/certs`; both stay

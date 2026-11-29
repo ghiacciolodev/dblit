@@ -56,12 +56,25 @@ impl Default for Config {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     pub language: Language,
     pub theme: Theme,
+    /// Look for a newer version on the project's GitHub releases at start. The check tells
+    /// GitHub that a copy of dblit is running from this address, so it can be turned off.
+    pub check_updates: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            theme: Theme::default(),
+            check_updates: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -824,6 +837,69 @@ fn set_path(root: &mut Value, path: &[String], value: Value) {
     }
 }
 
+impl Language {
+    /// The interface language to show: the chosen one, or for `system` the one of the
+    /// operating system when dblit has it, English otherwise. `system_locale` is a tag such as
+    /// `it-IT` or `en_US`.
+    #[must_use]
+    pub fn resolve(self, system_locale: Option<&str>) -> &'static str {
+        match self {
+            Self::It => "it",
+            Self::En => "en",
+            Self::System => match system_locale {
+                Some(tag) if tag.to_lowercase().starts_with("it") => "it",
+                _ => "en",
+            },
+        }
+    }
+}
+
+/// Writes `general.language` into `config_file`, keeping the rest of the file as it is.
+///
+/// # Errors
+///
+/// Fails when the file is not valid TOML or cannot be written.
+pub fn save_language(config_file: &Path, language: Language) -> Result<(), SaveError> {
+    let path = config_file.display().to_string();
+    let text = match std::fs::read_to_string(config_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            format!("version = {CURRENT_VERSION}\n")
+        }
+        Err(error) => {
+            return Err(SaveError::Write {
+                path,
+                reason: error.to_string(),
+            });
+        }
+    };
+    let unreadable = |reason: String| SaveError::Unreadable {
+        path: path.clone(),
+        reason,
+    };
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| unreadable(e.to_string()))?;
+    let general = document
+        .entry("general")
+        .or_insert_with(toml_edit::table)
+        .as_table_mut()
+        .ok_or_else(|| unreadable("general is not a table".into()))?;
+    general["language"] = toml_edit::value(match language {
+        Language::System => "system",
+        Language::It => "it",
+        Language::En => "en",
+    });
+    let write_error = |e: std::io::Error| SaveError::Write {
+        path: path.clone(),
+        reason: e.to_string(),
+    };
+    if let Some(parent) = config_file.parent() {
+        std::fs::create_dir_all(parent).map_err(write_error)?;
+    }
+    std::fs::write(config_file, document.to_string()).map_err(write_error)
+}
+
 /// The model choice made in the interface, written into `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -952,6 +1028,37 @@ mod tests {
                 "the config name and the keychain name agree"
             );
         }
+    }
+
+    #[test]
+    fn the_language_follows_the_choice_or_the_system() {
+        assert_eq!(Language::It.resolve(Some("en-US")), "it");
+        assert_eq!(Language::En.resolve(Some("it-IT")), "en");
+        assert_eq!(Language::System.resolve(Some("it_IT")), "it");
+        assert_eq!(Language::System.resolve(Some("de-DE")), "en");
+        assert_eq!(Language::System.resolve(None), "en");
+    }
+
+    #[test]
+    fn saving_the_language_keeps_the_rest_of_the_file() {
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "config.toml",
+                "version = 1\n# mine\n[limits]\nmax_rows = 50\n",
+            )?;
+            let path = jail.directory().join("config.toml");
+            save_language(&path, Language::It).expect("saved");
+            let loaded = load(&path);
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.general.language, Language::It);
+            assert_eq!(loaded.config.limits.max_rows.get(), 50);
+            assert!(
+                std::fs::read_to_string(&path)
+                    .expect("read")
+                    .contains("# mine")
+            );
+            Ok(())
+        });
     }
 
     #[test]

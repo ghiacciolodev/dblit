@@ -1,0 +1,33 @@
+# Fuzzing with cargo-fuzz (libFuzzer). Kept out of the main workspace: it needs the nightly
+# toolchain, which the rest of the project does not. Run with `just fuzz`, or the manual
+# `fuzz` workflow in CI.
+[package]
+name = "dblit-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+dblit-core = { path = "../crates/core" }
+libfuzzer-sys = "0.4"
+
+# Its own workspace, so the main one never builds it.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "guard"
+path = "fuzz_targets/guard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "analyze"
+path = "fuzz_targets/analyze.rs"
+test = false
+doc = false
+bench = false

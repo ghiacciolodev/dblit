@@ -237,6 +237,13 @@ impl Provider for Model {
     }
 }
 
+/// Makes ring the TLS crypto provider for the whole process, once: every HTTPS client in the app
+/// (model APIs, updates) uses rustls without a provider of its own.
+pub fn install_tls_provider() {
+    // Installing twice is harmless: the second call only reports that one is in place.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// The HTTP client every provider uses. TLS goes through rustls with the ring provider, the one
 /// sqlx already brings, and the operating system's certificate verifier.
 pub(crate) fn http_client(connect: Duration, read: Duration) -> Result<reqwest::Client, LlmError> {

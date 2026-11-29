@@ -1,10 +1,12 @@
+# Images are pinned by digest as well as tag: a tag can be moved to other content, a digest
+# cannot. Dependabot proposes new digests.
 # Databases for local development. The app itself runs natively, never in a container.
 # Start with `just db-up`; `just db-up-all` adds the TLS and SSH profiles.
 name: dblit-dev
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: dblit_admin
@@ -23,7 +25,7 @@ services:
       retries: 30
 
   mysql:
-    image: mysql:8.4
+    image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
     environment:
       MYSQL_DATABASE: shop
       MYSQL_ROOT_PASSWORD: ${DEV_MYSQL_ROOT_PASSWORD:?missing in .env, run just setup}
@@ -41,7 +43,7 @@ services:
 
   postgres-tls:
     profiles: [tls]
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     # Postgres refuses a private key that others can read, and a Windows bind mount cannot set
     # ownership or permissions, so the script copies the certificates in and fixes them.
     entrypoint: ["/bin/sh", "/scripts/start-tls.sh"]
@@ -67,7 +69,7 @@ services:
   # so the app gets to it only through an SSH tunnel.
   postgres-private:
     profiles: [ssh]
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: dblit_admin
@@ -88,7 +90,7 @@ services:
   # start and changes with `just db-reset`, which is how the changed-key block is tried.
   bastion:
     profiles: [ssh]
-    image: alpine:3.21
+    image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
     entrypoint: ["/bin/sh", "/scripts/start-bastion.sh"]
     volumes:
       - ./ssh/keys/dev_ed25519.pub:/keys/dev_ed25519.pub:ro

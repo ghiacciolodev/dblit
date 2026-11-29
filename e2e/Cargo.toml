@@ -1,0 +1,19 @@
+# End-to-end tests: the real app, driven through tauri-driver and the WebView2 driver. Kept out
+# of the main workspace, like the fuzz targets: it needs the built app and two drivers that the
+# rest of the project does not. Run with `just e2e`.
+[package]
+name = "dblit-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+fantoccini = { version = "0.22", default-features = false }
+# Plain HTTP to the driver on this computer: no TLS stack needed.
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time"] }
+
+[workspace]
+members = ["."]

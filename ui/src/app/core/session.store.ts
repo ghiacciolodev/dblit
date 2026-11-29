@@ -210,14 +210,15 @@ export class SessionStore implements OnDestroy {
     this.timer = setTimeout(() => void this.analyze(), ANALYZE_DEBOUNCE_MS);
   }
 
-  async run(): Promise<void> {
+  /** Runs the query; `confirmCost` after the user agreed to one the server expects to be heavy. */
+  async run(confirmCost = false): Promise<void> {
     if (!this.database() || this.running()) {
       return;
     }
     this.running.set(true);
     this.runError.set(null);
     try {
-      this.result.set(await this.commands.runQuery(this.query()));
+      this.result.set(await this.commands.runQuery(this.query(), confirmCost));
     } catch (error) {
       this.runError.set({ code: errorCode(error), message: errorMessage(error) });
     } finally {

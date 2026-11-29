@@ -29,9 +29,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
-      # The official image, pinned by version, instead of an install script run from the web.
+      # The official image, pinned by version and digest, instead of an install script run
+      # from the web.
       ollama:
-        image: ollama/ollama:0.40.18
+        image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
         ports:
           - 11434:11434
     steps:

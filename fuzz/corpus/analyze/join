@@ -1,0 +1,1 @@
+SELECT c.nome, COUNT(*) FROM clienti c JOIN ordini o ON o.cliente_id = c.id GROUP BY c.nome

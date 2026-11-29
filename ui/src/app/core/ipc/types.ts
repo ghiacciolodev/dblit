@@ -22,6 +22,7 @@ export type {
   Decision,
   Diagnostic_Serialize as Diagnostic,
   HistoryEntry_Serialize as HistoryEntry,
+  Language,
   ImportOptions_Deserialize as ImportOptions,
   ImportPreview_Serialize as ImportPreview,
   JoinUse_Serialize as JoinUse,
@@ -48,6 +49,7 @@ export type {
   TableUse_Serialize as TableUse,
   Theme,
   TlsMode,
+  UpdateInfo,
 } from './bindings';
 
 /** Commands reject with a CommandError; anything else is a Tauri-level failure. */

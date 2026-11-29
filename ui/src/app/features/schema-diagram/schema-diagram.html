@@ -140,11 +140,28 @@
       aria-label="Export the diagram"
       i18n-aria-label="@@diagram.export"
     >
-      <button type="button" (click)="exportAs('png')" title="Export as PNG image">PNG</button>
-      <button type="button" (click)="exportAs('mermaid')" title="Export as Mermaid ER diagram">
+      <button
+        type="button"
+        (click)="exportAs('png')"
+        title="Export as PNG image"
+        i18n-title="@@diagram.exportPng"
+      >
+        PNG
+      </button>
+      <button
+        type="button"
+        (click)="exportAs('mermaid')"
+        title="Export as Mermaid ER diagram"
+        i18n-title="@@diagram.exportMermaid"
+      >
         Mermaid
       </button>
-      <button type="button" (click)="exportAs('drawio')" title="Export as draw.io diagram">
+      <button
+        type="button"
+        (click)="exportAs('drawio')"
+        title="Export as draw.io diagram"
+        i18n-title="@@diagram.exportDrawio"
+      >
         draw.io
       </button>
     </span>

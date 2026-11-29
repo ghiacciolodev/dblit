@@ -1,0 +1,1 @@
+SELECT r.prezzo FROM righe r JOIN ordini o ON r.riga = o.id WHERE o.stato = 4

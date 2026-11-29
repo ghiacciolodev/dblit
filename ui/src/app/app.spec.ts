@@ -47,6 +47,33 @@ describe('App', () => {
     expect(el.textContent).toContain('Shop on Postgres');
   });
 
+  it('saves the language chosen and stays when it is the one shown', async () => {
+    const chosen: string[] = [];
+    let loads = 0;
+    const { el, fixture } = await render(
+      fakeCommands({
+        setLanguage: async (language) => {
+          chosen.push(language);
+          return 'en';
+        },
+        getConfig: async () => {
+          loads += 1;
+          return snapshot();
+        },
+      }),
+    );
+    const before = loads;
+
+    const select = el.querySelector('select.language') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['system', 'en', 'it']);
+    select.value = 'en';
+    select.dispatchEvent(new Event('change'));
+    await step(fixture);
+
+    expect(chosen).toEqual(['en']);
+    expect(loads).toBeGreaterThan(before);
+  });
+
   it('applies the theme chosen in the configuration', async () => {
     await render(fakeCommands());
 

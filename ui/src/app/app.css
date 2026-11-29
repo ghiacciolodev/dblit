@@ -127,3 +127,7 @@
   flex: 1;
   min-height: 0;
 }
+
+.panel-update {
+  border-color: var(--accent, var(--border));
+}

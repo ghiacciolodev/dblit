@@ -83,6 +83,9 @@ pub enum ErrorCode {
     NotAllowed,
     QueryRefused,
     QueryFailed,
+    /// The planner expects the query to cost more than `limits.explain_cost_threshold`: run it
+    /// again with `confirm_cost` once the user agrees.
+    CostAboveThreshold,
     /// The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
     /// `trust_host_key` records it once the user confirms.
     HostKeyUnknown,
@@ -222,6 +225,22 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigSnapshot {
         config,
         warnings: state.config.warnings.clone(),
     }
+}
+
+/// Saves the interface language in `config.toml` and returns the one to show now (`en` or
+/// `it`); the page then loads the interface built for it.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands state over by value.
+pub fn set_language(
+    language: dblit_core::config::Language,
+    state: State<'_, AppState>,
+) -> Result<String, CommandError> {
+    dblit_core::config::save_language(&state.paths.config_file, language)
+        .map_err(|e| CommandError::new(ErrorCode::Internal, e.to_string()))?;
+    Ok(language
+        .resolve(sys_locale::get_locale().as_deref())
+        .to_owned())
 }
 
 /// The database already open, for example from the command line or before a reload.
@@ -618,6 +637,7 @@ pub async fn format_query(sql: String, state: State<'_, AppState>) -> Result<Str
 #[specta::specta]
 pub async fn run_query(
     sql: String,
+    confirm_cost: bool,
     state: State<'_, AppState>,
 ) -> Result<QueryResult, CommandError> {
     check_query(&sql)?;
@@ -637,6 +657,31 @@ pub async fn run_query(
             return Err(error.into());
         }
     };
+
+    // A query the planner expects to be heavy runs only once the user said so: on a shared
+    // server one careless join can slow everyone down.
+    if !confirm_cost {
+        let threshold = match session.db.kind() {
+            dblit_core::connect::DbKind::Postgres => {
+                Some(limits.explain_cost_threshold.postgres.get())
+            }
+            dblit_core::connect::DbKind::Mysql => Some(limits.explain_cost_threshold.mysql.get()),
+            _ => None,
+        };
+        if let Some(threshold) = threshold
+            && let Ok(Some(cost)) = exec::estimated_cost(&session.db, &guarded).await
+            && cost > threshold
+        {
+            tracing::info!(cost, threshold, "query held for confirmation");
+            return Err(CommandError::new(
+                ErrorCode::CostAboveThreshold,
+                format!(
+                    "the server estimates this query at {cost:.0}, above the threshold of \
+                     {threshold:.0} set in limits.explain_cost_threshold"
+                ),
+            ));
+        }
+    }
 
     let (run_id, token) = state.start_run();
     let timeout = Duration::from_millis(u64::from(limits.statement_timeout_ms.get()));

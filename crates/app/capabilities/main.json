@@ -6,6 +6,9 @@
   "permissions": [
     "allow-app-info",
     "allow-get-config",
+    "allow-set-language",
+    "allow-check-update",
+    "allow-install-update",
     "allow-current-database",
     "allow-open-database",
     "allow-open-recent",

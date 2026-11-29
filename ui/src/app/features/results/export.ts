@@ -1,5 +1,5 @@
 import { Cell, QueryResult } from '../../core/ipc/types';
-import { cellText } from './results-table';
+import { cellText } from './cell';
 
 /**
  * Text a spreadsheet would run as a formula. A cell from the database that starts with one of

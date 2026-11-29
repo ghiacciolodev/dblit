@@ -12,11 +12,19 @@
       @case ('timeout') {
         <strong i18n="@@results.timeout">Too slow:</strong>
       }
+      @case ('cost_above_threshold') {
+        <strong i18n="@@results.costly">Heavy query, not run yet:</strong>
+      }
       @default {
         <strong i18n="@@results.failed">Error:</strong>
       }
     }
     {{ error.message }}
+    @if (error.code === 'cost_above_threshold') {
+      <button type="button" (click)="session.run(true)" i18n="@@results.runAnyway">
+        Run anyway
+      </button>
+    }
   </div>
 } @else if (result(); as r) {
   <p class="summary" aria-live="polite">
@@ -30,6 +38,26 @@
       >
     }
     <span class="muted">{{ r.elapsed_ms }} ms</span>
+    @if (chart()) {
+      <span class="view" role="group" aria-label="View" i18n-aria-label="@@results.view">
+        <button
+          type="button"
+          [attr.aria-pressed]="view() === 'table'"
+          (click)="view.set('table')"
+          i18n="@@results.table"
+        >
+          Table
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="view() === 'chart'"
+          (click)="view.set('chart')"
+          i18n="@@results.chart"
+        >
+          Chart
+        </button>
+      </span>
+    }
     <span class="export">
       @if (exported(); as message) {
         <span class="muted" role="status">{{ message }}</span>
@@ -47,49 +75,53 @@
     </span>
   </p>
 
-  <div
-    class="scroller"
-    role="grid"
-    [attr.aria-rowcount]="r.rows.length + 1"
-    [attr.aria-colcount]="r.columns.length"
-  >
-    <div class="sheet" [style.width.px]="totalWidth()">
-      <div class="row head" role="row">
-        @for (column of r.columns; track $index) {
-          <div
-            class="cell"
-            role="columnheader"
-            [style.width.px]="widths()[$index]"
-            [class.num]="numeric()[$index]"
-            [title]="column.kind"
-          >
-            {{ column.name }}
-          </div>
-        }
-      </div>
-      <cdk-virtual-scroll-viewport class="viewport" [itemSize]="rowHeight">
-        <div
-          *cdkVirtualFor="let row of r.rows; let i = index"
-          class="row"
-          role="row"
-          [attr.aria-rowindex]="i + 2"
-        >
-          @for (cell of row; track $index) {
+  @if (view() === 'chart' && chart(); as data) {
+    <app-results-chart [data]="data" />
+  } @else {
+    <div
+      class="scroller"
+      role="grid"
+      [attr.aria-rowcount]="r.rows.length + 1"
+      [attr.aria-colcount]="r.columns.length"
+    >
+      <div class="sheet" [style.width.px]="totalWidth()">
+        <div class="row head" role="row">
+          @for (column of r.columns; track $index) {
             <div
               class="cell"
-              role="gridcell"
+              role="columnheader"
               [style.width.px]="widths()[$index]"
               [class.num]="numeric()[$index]"
-              [class.null]="cell === null"
-              [title]="text(cell)"
+              [title]="column.kind"
             >
-              {{ text(cell) }}
+              {{ column.name }}
             </div>
           }
         </div>
-      </cdk-virtual-scroll-viewport>
+        <cdk-virtual-scroll-viewport class="viewport" [itemSize]="rowHeight">
+          <div
+            *cdkVirtualFor="let row of r.rows; let i = index"
+            class="row"
+            role="row"
+            [attr.aria-rowindex]="i + 2"
+          >
+            @for (cell of row; track $index) {
+              <div
+                class="cell"
+                role="gridcell"
+                [style.width.px]="widths()[$index]"
+                [class.num]="numeric()[$index]"
+                [class.null]="cell === null"
+                [title]="text(cell)"
+              >
+                {{ text(cell) }}
+              </div>
+            }
+          </div>
+        </cdk-virtual-scroll-viewport>
+      </div>
     </div>
-  </div>
+  }
 } @else {
   <p class="note muted" i18n="@@results.empty">Run a query to see its rows here (Ctrl+Enter).</p>
 }

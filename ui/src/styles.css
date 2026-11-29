@@ -13,11 +13,11 @@
   --selection: rgb(3 105 161 / 0.25);
   --accent-text: #ffffff;
   --syntax-keyword: #6d28d9;
-  --syntax-string: #b45309;
-  --syntax-number: #0f766e;
+  --syntax-string: #9a3412;
+  --syntax-number: #115e59;
   --danger: #b91c1c;
-  --ok: #15803d;
-  --warning: #a16207;
+  --ok: #166534;
+  --warning: #854d0e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,7 +27,7 @@
     --surface: #1e293b;
     --surface-2: #334155;
     --text: #e2e8f0;
-    --text-muted: #94a3b8;
+    --text-muted: #a8b5c8;
     --border: #334155;
     --accent: #38bdf8;
     --accent-soft: rgb(56 189 248 / 0.18);
@@ -36,7 +36,7 @@
     --syntax-keyword: #c4b5fd;
     --syntax-string: #fcd34d;
     --syntax-number: #5eead4;
-    --danger: #f87171;
+    --danger: #fca5a5;
     --ok: #4ade80;
     --warning: #facc15;
   }
@@ -48,7 +48,7 @@
   --surface: #1e293b;
   --surface-2: #334155;
   --text: #e2e8f0;
-  --text-muted: #94a3b8;
+  --text-muted: #a8b5c8;
   --border: #334155;
   --accent: #38bdf8;
   --accent-soft: rgb(56 189 248 / 0.18);
@@ -57,7 +57,7 @@
   --syntax-keyword: #c4b5fd;
   --syntax-string: #fcd34d;
   --syntax-number: #5eead4;
-  --danger: #f87171;
+  --danger: #fca5a5;
   --ok: #4ade80;
   --warning: #facc15;
 }
@@ -96,7 +96,14 @@ button:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
-button:focus-visible {
+/* One visible focus ring for everything reachable with Tab, whatever the browser's default. */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

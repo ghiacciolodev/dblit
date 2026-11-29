@@ -24,7 +24,7 @@ export function snapshot(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapsho
   return {
     config: {
       version: 1,
-      general: { language: 'system', theme: 'dark' },
+      general: { language: 'system', theme: 'dark', check_updates: true },
       llm: {
         provider: 'local',
         api: {
@@ -234,6 +234,9 @@ export function fakeCommands(overrides: Partial<Commands> = {}): Commands {
   return {
     appInfo: async () => info,
     getConfig: async () => snapshot(),
+    setLanguage: async (language) => (language === 'it' ? 'it' : 'en'),
+    checkUpdate: async () => null,
+    installUpdate: async () => null,
     currentDatabase: async () => null,
     openDatabase: async () => opened,
     openRecent: async () => opened,

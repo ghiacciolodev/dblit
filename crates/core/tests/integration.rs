@@ -487,3 +487,36 @@ async fn the_servers_estimate_what_a_query_costs() {
         assert!(large > small * 10.0, "{engine:?}: {small} then {large}");
     }
 }
+
+/// Public servers often keep `pg_rewrite` from their read-only users, and reading a view's text
+/// needs it. The schema still opens, with the views listed and their text left out.
+#[tokio::test]
+async fn postgres_opens_without_access_to_view_definitions() {
+    // It changes a system catalog's grants, so only on a server of its own.
+    if dev_env().is_some() {
+        return;
+    }
+    let target = postgres().await;
+    let url = format!(
+        "postgres://dblit_admin:{ADMIN_PASSWORD}@127.0.0.1:{}/shop",
+        target.port
+    );
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql("REVOKE SELECT ON pg_catalog.pg_rewrite FROM PUBLIC")
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+
+    let db = connect(ServerEngine::Postgres, &target, "dblit_ro").await;
+    let schema = introspect(&db).await.unwrap();
+    let view = schema
+        .tables
+        .iter()
+        .find(|t| t.name == "ordini_aperti")
+        .expect("the view is listed");
+    assert_eq!(view.kind, TableKind::View);
+    assert!(view.definition.is_none());
+    assert!(schema.tables.iter().any(|t| t.name == "ordini"));
+    assert_ne!(schema.relations.len(), 0);
+}

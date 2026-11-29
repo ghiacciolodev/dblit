@@ -39,17 +39,40 @@ pub(super) async fn introspect(pool: &PgPool) -> Result<Schema, IntrospectError>
     })
 }
 
-async fn read_objects(pool: &PgPool) -> Result<Catalog, IntrospectError> {
+/// SQLSTATE for a permission the user does not have.
+const INSUFFICIENT_PRIVILEGE: &str = "42501";
+
+fn objects_query(with_definitions: bool) -> String {
+    let definition = if with_definitions {
+        "CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END"
+    } else {
+        "NULL::text"
+    };
     // Partitions are left out: the parent table stands for all of them, as in queries.
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::float8,
-                CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END
+    format!(
+        "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::float8, {definition}
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND {USER_SCHEMAS}
          ORDER BY 1, 2"
-    )))
-    .fetch_all(pool)
-    .await?;
+    )
+}
+
+async fn read_objects(pool: &PgPool) -> Result<Catalog, IntrospectError> {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(objects_query(true)))
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        // pg_get_viewdef reads pg_rewrite, which some servers keep from their read-only users
+        // (public databases do). The views' text only helps the assistant; the schema opens
+        // without it rather than not at all.
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(INSUFFICIENT_PRIVILEGE) => {
+            sqlx::query(sqlx::AssertSqlSafe(objects_query(false)))
+                .fetch_all(pool)
+                .await?
+        }
+        Err(e) => return Err(e.into()),
+    };
     let mut catalog = Catalog {
         tables: Vec::with_capacity(rows.len()),
         index_of: HashMap::new(),

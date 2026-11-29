@@ -124,7 +124,8 @@ pub enum RelationSource {
 
 #[derive(Debug, thiserror::Error)]
 pub enum IntrospectError {
-    #[error("reading the SQLite catalog failed: {0}")]
+    /// SQLite, PostgreSQL and MySQL all go through sqlx, so this is any of them.
+    #[error("reading the database catalog failed: {0}")]
     Sqlite(#[from] sqlx::Error),
     #[error("reading the DuckDB catalog failed: {0}")]
     Duckdb(#[from] ::duckdb::Error),

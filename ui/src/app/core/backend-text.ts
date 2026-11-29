@@ -127,8 +127,8 @@ const TEMPLATES: readonly (readonly [string, Render])[] = [
     () => $localize`:@@backend.open.notRecent:this file is not in the recent list`,
   ],
   [
-    'reading the SQLite catalog failed: {0}',
-    ([d]) => $localize`:@@backend.schema.sqlite:reading the SQLite catalog failed: ${d}:detail:`,
+    'reading the database catalog failed: {0}',
+    ([d]) => $localize`:@@backend.schema.catalog:reading the database catalog failed: ${d}:detail:`,
   ],
   [
     'reading the DuckDB catalog failed: {0}',

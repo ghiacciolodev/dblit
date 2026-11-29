@@ -114,7 +114,7 @@
     "backend.open.duckdb": "DuckDB could not open the file: {$detail}",
     "backend.open.interrupted": "opening the file was interrupted",
     "backend.open.notRecent": "this file is not in the recent list",
-    "backend.schema.sqlite": "reading the SQLite catalog failed: {$detail}",
+    "backend.schema.catalog": "reading the database catalog failed: {$detail}",
     "backend.schema.duckdb": "reading the DuckDB catalog failed: {$detail}",
     "backend.schema.interrupted": "the catalog query was interrupted",
     "backend.schema.lock": "the schema could not be read after an earlier failure",

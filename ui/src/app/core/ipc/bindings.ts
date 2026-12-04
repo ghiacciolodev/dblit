@@ -505,6 +505,10 @@ export type ErrorCode = "no_database" | "open_failed" | "connect_failed" | "keyc
  *  again with `confirm_cost` once the user agrees.
  */
 "cost_above_threshold" | 
+/**  The server offers no encryption and the profile requires it. */
+"tls_unavailable" | 
+/**  The server's certificate failed verification. */
+"certificate_untrusted" | 
 /**
  *  The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
  *  `trust_host_key` records it once the user confirms.

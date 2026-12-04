@@ -28,10 +28,25 @@ pub(super) async fn run_postgres(
     cancel: &CancellationToken,
 ) -> Result<QueryResult, ExecError> {
     let mut conn = pool.acquire().await.map_err(ExecError::Server)?;
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *conn)
+    // Inside the transaction on purpose: behind a pooler (PgBouncer, Neon, Supabase) only the
+    // transaction is tied to one server connection, so the backend to cancel and the timeout
+    // are read and set there. Directly connected, it is the same connection either way.
+    let mut tx = conn
+        .begin_with("BEGIN TRANSACTION READ ONLY")
         .await
         .map_err(ExecError::Server)?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ExecError::Server)?;
+    // A number computed here, not user input: safe to format into SQL.
+    let server_ms = (timeout + Duration::from_secs(2)).as_millis();
+    sqlx::query(AssertSqlSafe(format!(
+        "SET LOCAL statement_timeout = {server_ms}"
+    )))
+    .execute(&mut *tx)
+    .await
+    .map_err(ExecError::Server)?;
 
     let stop: Arc<Mutex<Option<Stop>>> = Arc::default();
     let finished = CancellationToken::new();
@@ -52,10 +67,6 @@ pub(super) async fn run_postgres(
     };
 
     let outcome = async {
-        let mut tx = conn
-            .begin_with("BEGIN TRANSACTION READ ONLY")
-            .await
-            .map_err(ExecError::Server)?;
         let result = collect::<Postgres>(&mut tx, query, postgres_cell).await;
         // Read-only: nothing to keep, and rolling back also clears an aborted transaction.
         let _ = tx.rollback().await;

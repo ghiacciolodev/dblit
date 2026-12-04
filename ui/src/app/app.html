@@ -66,8 +66,19 @@
     </section>
   }
 
-  @if (store.warnings().length > 0) {
+  @if (store.warnings().length > 0 && !dismissed().has('config')) {
     <section class="panel panel-warning" aria-labelledby="warnings-title">
+      <button
+        type="button"
+        class="close"
+        (click)="dismiss('config')"
+        aria-label="Close this notice"
+        i18n-aria-label="@@app.closeNotice"
+        title="Close"
+        i18n-title="@@app.closeNoticeTitle"
+      >
+        <app-icon name="close" />
+      </button>
       <h2 id="warnings-title" i18n="@@app.warnings.title">Configuration values ignored</h2>
       <ul class="warnings">
         @for (warning of store.warnings(); track $index) {
@@ -87,26 +98,66 @@
 
   @if (session.database()?.warnings; as warnings) {
     @for (w of warnings; track w.kind) {
-      @switch (w.kind) {
-        @case ('not_encrypted') {
-          <section class="panel panel-error" role="status" i18n="@@warning.notEncrypted">
-            Not encrypted: queries, results and the password travel in clear text to this server.
-          </section>
-        }
-        @case ('not_verified') {
-          <section class="panel panel-error" role="status" i18n="@@warning.notVerified">
-            Encrypted, but the server's certificate is not verified: another machine could pose as
-            this server.
-          </section>
-        }
-        @case ('can_write') {
-          @if (w.kind === 'can_write') {
-            <section class="panel panel-warning" role="status">
-              <span i18n="@@warning.canWrite"
-                >This user can also write ({{ w.reasons.join(', ') }}). dblit stays read-only, but
-                connecting with a read-only user is safer.</span
+      @if (!dismissed().has(w.kind)) {
+        @switch (w.kind) {
+          @case ('not_encrypted') {
+            <section class="panel panel-error" role="status">
+              <span i18n="@@warning.notEncrypted"
+                >Not encrypted: queries, results and the password travel in clear text to this
+                server.</span
               >
+              <button
+                type="button"
+                class="close"
+                (click)="dismiss('not_encrypted')"
+                aria-label="Close this notice"
+                i18n-aria-label="@@app.closeNotice"
+                title="Close"
+                i18n-title="@@app.closeNoticeTitle"
+              >
+                <app-icon name="close" />
+              </button>
             </section>
+          }
+          @case ('not_verified') {
+            <section class="panel panel-error" role="status">
+              <span i18n="@@warning.notVerified"
+                >Encrypted, but the server's certificate is not verified: another machine could pose
+                as this server.</span
+              >
+              <button
+                type="button"
+                class="close"
+                (click)="dismiss('not_verified')"
+                aria-label="Close this notice"
+                i18n-aria-label="@@app.closeNotice"
+                title="Close"
+                i18n-title="@@app.closeNoticeTitle"
+              >
+                <app-icon name="close" />
+              </button>
+            </section>
+          }
+          @case ('can_write') {
+            @if (w.kind === 'can_write') {
+              <section class="panel panel-warning" role="status">
+                <span i18n="@@warning.canWrite"
+                  >This user can also write ({{ w.reasons.join(', ') }}). dblit stays read-only, but
+                  connecting with a read-only user is safer.</span
+                >
+                <button
+                  type="button"
+                  class="close"
+                  (click)="dismiss('can_write')"
+                  aria-label="Close this notice"
+                  i18n-aria-label="@@app.closeNotice"
+                  title="Close"
+                  i18n-title="@@app.closeNoticeTitle"
+                >
+                  <app-icon name="close" />
+                </button>
+              </section>
+            }
           }
         }
       }
@@ -124,7 +175,17 @@
           Trust this key and connect
         </button>
       }
-      <button type="button" (click)="session.error.set(null)" i18n="@@app.dismiss">Dismiss</button>
+      <button
+        type="button"
+        class="close"
+        (click)="session.error.set(null)"
+        aria-label="Close this notice"
+        i18n-aria-label="@@app.closeNotice"
+        title="Close"
+        i18n-title="@@app.closeNoticeTitle"
+      >
+        <app-icon name="close" />
+      </button>
     </section>
   }
 </div>

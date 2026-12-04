@@ -116,7 +116,12 @@ export class ConnectionForm implements OnInit {
       await this.connections.trustHostKey(fingerprint);
       await this.runTest();
     } catch (error) {
-      this.test.set({ status: 'failed', message: errorMessage(error), fingerprint: null });
+      this.test.set({
+        status: 'failed',
+        message: errorMessage(error),
+        fingerprint: null,
+        code: null,
+      });
     }
   }
 
@@ -171,6 +176,15 @@ export class ConnectionForm implements OnInit {
 
   protected clear(field: CertificateField): void {
     this.draft.update((d) => ({ ...d, tls: { ...d.tls, [field]: null } }));
+  }
+
+  /**
+   * The encryption setting the last failure points to, applied and tested at once. Only on the
+   * user's click: dblit never lowers the protection by itself.
+   */
+  protected async relaxTls(mode: TlsMode): Promise<void> {
+    this.setTlsMode(mode);
+    await this.runTest();
   }
 
   protected async runTest(): Promise<void> {

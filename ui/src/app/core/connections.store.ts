@@ -7,7 +7,7 @@ export type TestState =
   | { status: 'idle' }
   | { status: 'testing' }
   | { status: 'ok'; info: ServerInfo }
-  | { status: 'failed'; message: string; fingerprint: string | null };
+  | { status: 'failed'; message: string; fingerprint: string | null; code: string | null };
 
 /**
  * The fingerprint of an SSH bastion whose key is not recorded yet, from the error that refused
@@ -73,6 +73,7 @@ export class ConnectionsStore {
         status: 'failed',
         message: errorMessage(error),
         fingerprint: unknownHostFingerprint(error),
+        code: errorCode(error),
       };
     }
   }

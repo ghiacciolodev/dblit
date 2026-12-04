@@ -220,6 +220,25 @@
         @if (test(); as t) {
           @if (t.status === 'failed') {
             <span class="danger">{{ t.message }}</span>
+            @if (t.code === 'tls_unavailable') {
+              <button
+                type="button"
+                class="danger"
+                (click)="relaxTls('disabled')"
+                i18n="@@connection.useNoTls"
+              >
+                Connect without encryption
+              </button>
+            } @else if (t.code === 'certificate_untrusted') {
+              <button
+                type="button"
+                class="danger"
+                (click)="relaxTls('no_verify')"
+                i18n="@@connection.useNoVerify"
+              >
+                Encrypt without verifying
+              </button>
+            }
             @if (t.fingerprint; as fingerprint) {
               <span class="warn" i18n="@@connection.sshCompare"
                 >Compare it with the server's own fingerprint (ssh-keygen -lf on its host key)

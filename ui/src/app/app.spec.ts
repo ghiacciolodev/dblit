@@ -219,4 +219,19 @@ describe('App', () => {
     expect(text).toContain('Not encrypted');
     expect(text).toContain('This user can also write (INSERT)');
   });
+
+  it('closes a notice with its x, one at a time', async () => {
+    const { el, fixture } = await render(
+      openedWith([{ kind: 'not_encrypted' }, { kind: 'can_write', reasons: ['INSERT'] }]),
+    );
+
+    const closes = el.querySelectorAll<HTMLButtonElement>('.notices .close');
+    expect(closes).toHaveLength(2);
+    closes[0].click();
+    fixture.detectChanges();
+
+    const text = el.textContent ?? '';
+    expect(text).not.toContain('Not encrypted');
+    expect(text).toContain('This user can also write (INSERT)');
+  });
 });

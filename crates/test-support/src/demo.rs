@@ -97,6 +97,8 @@ const VALUES: &[(&str, &str, &str, &str)] = &[
     ("categories", "name", "Narrativa", "Fiction"),
     ("categories", "name", "Saggistica", "Nonfiction"),
     ("orders", "channel", "negozio", "store"),
+    // P private stays P; A for azienda becomes B for business.
+    ("customers", "kind", "A", "B"),
     ("returns", "reason", "taglia errata", "wrong size"),
     ("returns", "reason", "prodotto difettoso", "defective"),
     (

@@ -180,6 +180,29 @@ const TEMPLATES: readonly (readonly [string, Render])[] = [
 
   // SSH tunnels.
   [
+    'the server does not offer encryption; to connect anyway, set Encryption to No encryption: queries, results and the password then travel in clear text',
+    () =>
+      $localize`:@@backend.tls.unavailable:the server does not offer encryption; to connect anyway, set Encryption to No encryption: queries, results and the password then travel in clear text`,
+  ],
+  [
+    "the server's certificate could not be verified: {0}; if you trust this server, set Encryption to Encrypt without verifying",
+    ([reason], t) =>
+      $localize`:@@backend.tls.untrusted:the server's certificate could not be verified: ${t(reason)}:reason:; if you trust this server, set Encryption to Encrypt without verifying`,
+  ],
+  [
+    'it is not signed by an authority this computer knows',
+    () =>
+      $localize`:@@backend.tls.unknownIssuer:it is not signed by an authority this computer knows`,
+  ],
+  [
+    'it was issued for another host name',
+    () => $localize`:@@backend.tls.wrongName:it was issued for another host name`,
+  ],
+  ['it has expired', () => $localize`:@@backend.tls.expired:it has expired`],
+  ['it is not valid yet', () => $localize`:@@backend.tls.notYet:it is not valid yet`],
+  ['it has been revoked', () => $localize`:@@backend.tls.revoked:it has been revoked`],
+  ['it is not valid', () => $localize`:@@backend.tls.invalid:it is not valid`],
+  [
     'the SSH host {host} is not known; its key fingerprint is {fingerprint}',
     ([h, f]) =>
       $localize`:@@backend.ssh.unknown:the SSH host ${h}:host: is not known; its key fingerprint is ${f}:fingerprint:`,

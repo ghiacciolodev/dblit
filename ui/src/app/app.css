@@ -72,6 +72,23 @@
   box-shadow: var(--shadow-card);
 }
 
+.panel .close {
+  order: 99;
+  align-self: flex-start;
+  margin: -0.2rem -0.4rem -0.2rem auto;
+  padding: 0.2rem;
+  min-height: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.panel .close:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .panel h2 {
   margin: 0;
   font-size: 1em;

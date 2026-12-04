@@ -37,6 +37,61 @@ pub enum ConnectError {
     /// Already stripped of the password.
     #[error("{0}")]
     Server(String),
+    /// Encryption was required and the server offers none. Connecting anyway is the user's
+    /// call, never dblit's: the error says which setting would do it, and at what cost.
+    #[error(
+        "the server does not offer encryption; to connect anyway, set Encryption to No \
+         encryption: queries, results and the password then travel in clear text"
+    )]
+    TlsUnavailable,
+    /// The certificate was checked and failed; the reason is one of [`certificate_problem`]'s.
+    #[error(
+        "the server's certificate could not be verified: {0}; if you trust this server, set \
+         Encryption to Encrypt without verifying"
+    )]
+    CertificateUntrusted(&'static str),
+}
+
+/// The certificate failures rustls reports, in words. Anything else stays a plain error.
+fn certificate_problem(message: &str) -> Option<&'static str> {
+    let reason = message.split("invalid peer certificate:").nth(1)?.trim();
+    Some(if reason.starts_with("UnknownIssuer") {
+        "it is not signed by an authority this computer knows"
+    } else if reason.starts_with("NotValidForName") {
+        "it was issued for another host name"
+    } else if reason.starts_with("Expired") {
+        "it has expired"
+    } else if reason.starts_with("NotValidYet") {
+        "it is not valid yet"
+    } else if reason.starts_with("Revoked") {
+        "it has been revoked"
+    } else {
+        "it is not valid"
+    })
+}
+
+/// Turns a driver error into what the user can act on, without the password in it.
+fn classify(error: &sqlx::Error, password: Option<&SecretString>) -> ConnectError {
+    let message = redact(&error.to_string(), password);
+    if message.contains("does not support TLS") {
+        ConnectError::TlsUnavailable
+    } else if let Some(reason) = certificate_problem(&message) {
+        ConnectError::CertificateUntrusted(reason)
+    } else {
+        ConnectError::Server(message)
+    }
+}
+
+/// MySQL's answer to a variable it does not have (error 1193), as older servers and MariaDB
+/// give for `MAX_EXECUTION_TIME`.
+fn lacks_execution_time(error: &sqlx::Error) -> bool {
+    error.to_string().contains("Unknown system variable")
+}
+
+/// `PgBouncer` and the poolers built on it (Neon, Supabase and others) refuse the `options`
+/// startup parameter, which carries the read-only default and the timeout.
+fn refuses_startup_options(error: &sqlx::Error) -> bool {
+    error.to_string().contains("unsupported startup parameter")
 }
 
 pub(super) async fn connect(
@@ -49,7 +104,7 @@ pub(super) async fn connect(
         ServerEngine::Postgres => connect_postgres(profile, password, server_timeout_ms).await,
         ServerEngine::Mysql => connect_mysql(profile, password, server_timeout_ms).await,
     };
-    result.map_err(|error| ConnectError::Server(redact(&error.to_string(), password)))
+    result.map_err(|error| classify(&error, password))
 }
 
 async fn connect_postgres(
@@ -57,19 +112,38 @@ async fn connect_postgres(
     password: Option<&SecretString>,
     server_timeout_ms: u128,
 ) -> Result<(Engine, ServerInfo), sqlx::Error> {
+    match connect_postgres_with(profile, password, Some(server_timeout_ms)).await {
+        // Through a pooler the session settings could not hold anyway: the pooler hands each
+        // transaction to whichever server connection is free. Every query still runs in its own
+        // BEGIN READ ONLY transaction with SET LOCAL statement_timeout (see exec), and the guard
+        // checks it first.
+        Err(error) if refuses_startup_options(&error) => {
+            connect_postgres_with(profile, password, None).await
+        }
+        other => other,
+    }
+}
+
+async fn connect_postgres_with(
+    profile: &ConnectionProfile,
+    password: Option<&SecretString>,
+    session_settings: Option<u128>,
+) -> Result<(Engine, ServerInfo), sqlx::Error> {
     let mut options = PgConnectOptions::new()
         .host(profile.host.trim())
         .port(profile.port)
         .database(&profile.database)
         .username(&profile.username)
         .application_name("dblit")
+        .ssl_mode(pg_ssl_mode(profile));
+    if let Some(server_timeout_ms) = session_settings {
         // Every transaction starts read-only; the executor also opens each query with
         // BEGIN READ ONLY, so a single setting being lost is not enough to write.
-        .options([
+        options = options.options([
             ("default_transaction_read_only", "on".to_owned()),
             ("statement_timeout", server_timeout_ms.to_string()),
-        ])
-        .ssl_mode(pg_ssl_mode(profile));
+        ]);
+    }
     if let Some(password) = password {
         options = options.password(password.expose_secret());
     }
@@ -131,11 +205,17 @@ async fn connect_mysql(
                 // Applied to every pooled connection, not just the first one.
                 conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
                 // A number computed here, not user input: safe to format into SQL.
-                conn.execute(AssertSqlSafe(format!(
-                    "SET SESSION MAX_EXECUTION_TIME = {server_timeout_ms}"
-                )))
-                .await?;
-                Ok(())
+                let timeout = conn
+                    .execute(AssertSqlSafe(format!(
+                        "SET SESSION MAX_EXECUTION_TIME = {server_timeout_ms}"
+                    )))
+                    .await;
+                match timeout {
+                    // MySQL before 5.7.8 and MariaDB have no such variable. The server-side
+                    // timeout is only a backstop: the client still stops the query on time.
+                    Err(error) if lacks_execution_time(&error) => Ok(()),
+                    other => other.map(|_| ()),
+                }
             })
         })
         .connect_with(options)
@@ -221,5 +301,50 @@ mod tests {
             "auth failed for ‹redacted›@db"
         );
         assert_eq!(redact("no password", None), "no password");
+    }
+
+    #[test]
+    fn encryption_failures_say_what_to_change() {
+        let none = sqlx::Error::Tls(
+            "error occurred while attempting to establish a TLS connection: server does not \
+             support TLS"
+                .into(),
+        );
+        assert!(matches!(
+            classify(&none, None),
+            ConnectError::TlsUnavailable
+        ));
+        let unknown = sqlx::Error::Protocol(
+            "error communicating with database: invalid peer certificate: UnknownIssuer".into(),
+        );
+        assert!(matches!(
+            classify(&unknown, None),
+            ConnectError::CertificateUntrusted(reason) if reason.contains("authority")
+        ));
+        let name = sqlx::Error::Protocol("invalid peer certificate: NotValidForName".into());
+        assert!(matches!(
+            classify(&name, None),
+            ConnectError::CertificateUntrusted(reason) if reason.contains("host name")
+        ));
+        let other = sqlx::Error::Protocol("password authentication failed for user x".into());
+        assert!(matches!(classify(&other, None), ConnectError::Server(_)));
+    }
+
+    #[test]
+    fn poolers_that_refuse_startup_options_are_recognised() {
+        let neon = sqlx::Error::Protocol(
+            "unsupported startup parameter in options: default_transaction_read_only".into(),
+        );
+        assert!(refuses_startup_options(&neon));
+        assert!(!refuses_startup_options(&sqlx::Error::PoolTimedOut));
+    }
+
+    #[test]
+    fn older_mysql_without_execution_time_is_accepted() {
+        let old = sqlx::Error::Protocol(
+            "1193 (HY000): Unknown system variable 'MAX_EXECUTION_TIME'".into(),
+        );
+        assert!(lacks_execution_time(&old));
+        assert!(!lacks_execution_time(&sqlx::Error::PoolTimedOut));
     }
 }

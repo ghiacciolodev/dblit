@@ -115,6 +115,59 @@ describe('ConnectionForm', () => {
     expect(el.textContent).toContain('password authentication failed');
   });
 
+  it('offers to connect without encryption only after the server refused it, on a click', async () => {
+    const modes: string[] = [];
+    const { el, fixture, click } = render(connection, {
+      testConnection: async (profile) => {
+        modes.push(profile.tls.mode);
+        if (profile.tls.mode !== 'disabled') {
+          throw {
+            code: 'tls_unavailable',
+            message:
+              'the server does not offer encryption; to connect anyway, set Encryption to No encryption: queries, results and the password then travel in clear text',
+          };
+        }
+        return serverInfo;
+      },
+    });
+
+    click('Test');
+    await settle();
+    fixture.detectChanges();
+    expect(el.textContent).toContain('does not offer encryption');
+    expect(modes).toEqual(['auto']);
+
+    click('Connect without encryption');
+    await settle();
+    fixture.detectChanges();
+    expect(modes).toEqual(['auto', 'disabled']);
+    expect((el.querySelector('#c-tls') as HTMLSelectElement).value).toBe('disabled');
+    expect(el.textContent).toContain('version 17.2');
+  });
+
+  it('offers to skip verification when the certificate is not trusted', async () => {
+    const { el, fixture, click } = render(connection, {
+      testConnection: async () => {
+        throw {
+          code: 'certificate_untrusted',
+          message:
+            "the server's certificate could not be verified: it is not signed by an authority this computer knows; if you trust this server, set Encryption to Encrypt without verifying",
+        };
+      },
+    });
+
+    click('Test');
+    await settle();
+    fixture.detectChanges();
+
+    expect(el.textContent).toContain('not signed by an authority');
+    const offer = [...el.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Encrypt without verifying',
+    );
+    expect(offer).toBeDefined();
+    expect(el.textContent).not.toContain('Connect without encryption');
+  });
+
   it('saves a tunnel through an SSH bastion with its passphrase', async () => {
     const secrets: (string | null)[] = [];
     const { el, fixture, sent, type, click } = render(connection, {

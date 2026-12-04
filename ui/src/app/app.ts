@@ -9,6 +9,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
@@ -60,6 +61,12 @@ export class App implements OnInit {
   protected readonly locale = inject(LOCALE_ID).slice(0, 2);
 
   protected readonly tab = signal<'results' | 'history'>('results');
+  /**
+   * Notices closed with their x: the configuration's, and each connection warning by kind.
+   * Connection warnings come back with the next database, so closing one never hides it for a
+   * server it was not read for.
+   */
+  protected readonly dismissed = signal<ReadonlySet<string>>(new Set());
   /** The assistant panel can step aside for more room (View menu). */
   protected readonly showAssistant = signal(true);
 
@@ -243,6 +250,13 @@ export class App implements OnInit {
     });
 
     effect(() => {
+      this.session.database();
+      untracked(() =>
+        this.dismissed.update((closed) => new Set([...closed].filter((key) => key === 'config'))),
+      );
+    });
+
+    effect(() => {
       // A finished run brings the results back into view.
       if (this.session.running()) {
         this.tab.set('results');
@@ -274,6 +288,10 @@ export class App implements OnInit {
     } else if (event.key === 'Escape' && this.session.running()) {
       void this.session.cancel();
     }
+  }
+
+  protected dismiss(key: string): void {
+    this.dismissed.update((closed) => new Set(closed).add(key));
   }
 
   protected percent(share: number): number {

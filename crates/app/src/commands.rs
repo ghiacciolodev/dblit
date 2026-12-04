@@ -86,6 +86,10 @@ pub enum ErrorCode {
     /// The planner expects the query to cost more than `limits.explain_cost_threshold`: run it
     /// again with `confirm_cost` once the user agrees.
     CostAboveThreshold,
+    /// The server offers no encryption and the profile requires it.
+    TlsUnavailable,
+    /// The server's certificate failed verification.
+    CertificateUntrusted,
     /// The SSH bastion's key is not recorded yet: the message carries its fingerprint, and
     /// `trust_host_key` records it once the user confirms.
     HostKeyUnknown,
@@ -124,9 +128,14 @@ impl From<OpenError> for CommandError {
 
 impl From<ConnectError> for CommandError {
     fn from(error: ConnectError) -> Self {
+        let message = error.to_string();
         match error {
             ConnectError::Invalid(message) => Self::new(ErrorCode::InvalidInput, message),
             ConnectError::Server(message) => Self::new(ErrorCode::ConnectFailed, message),
+            ConnectError::TlsUnavailable => Self::new(ErrorCode::TlsUnavailable, message),
+            ConnectError::CertificateUntrusted(_) => {
+                Self::new(ErrorCode::CertificateUntrusted, message)
+            }
         }
     }
 }

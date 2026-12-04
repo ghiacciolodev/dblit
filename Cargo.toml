@@ -25,7 +25,7 @@ calamine = { version = "0.38", default-features = false }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 keyring = "4.2.0"
-getrandom = "0.3"
+getrandom = "0.4"
 proptest = "1"
 # Tests write small workbooks for the Excel import instead of keeping binary fixtures.
 rust_xlsxwriter = { version = "0.104.0", default-features = false }

@@ -6,7 +6,7 @@ name: dblit-dev
 
 services:
   postgres:
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: dblit_admin
@@ -43,7 +43,7 @@ services:
 
   postgres-tls:
     profiles: [tls]
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     # Postgres refuses a private key that others can read, and a Windows bind mount cannot set
     # ownership or permissions, so the script copies the certificates in and fixes them.
     entrypoint: ["/bin/sh", "/scripts/start-tls.sh"]
@@ -69,7 +69,7 @@ services:
   # so the app gets to it only through an SSH tunnel.
   postgres-private:
     profiles: [ssh]
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: dblit_admin
